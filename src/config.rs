@@ -56,8 +56,8 @@ fn default_true() -> bool {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
-            bar_height: 32,
-            bg_alpha: 145,
+            bar_height: 26,
+            bg_alpha: 96,
             clash_url: String::new(),
             clash_secret: String::new(),
             clash_group: String::new(),
@@ -95,7 +95,7 @@ pub fn cache_dir() -> PathBuf {
 
 impl AppConfig {
     fn sanitize(mut self) -> Self {
-        self.bar_height = self.bar_height.clamp(24, 64);
+        self.bar_height = self.bar_height.clamp(22, 48);
         self.lyric_offset_ms = self.lyric_offset_ms.clamp(-30_000, 30_000);
         self
     }

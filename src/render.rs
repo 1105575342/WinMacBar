@@ -1,7 +1,7 @@
 #[cfg(windows)]
 pub mod win {
     use crate::config::SpeedSource;
-    use crate::state::{format_speed_compact, AppState, HitZones, HoverZone, RectF};
+    use crate::state::{format_speed_compact, AppState, HitZones, HoverZone, PopupKind, RectF};
     use chrono::{Datelike, Local, Timelike, Weekday};
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
@@ -20,8 +20,7 @@ pub mod win {
     };
     use windows::Win32::Graphics::DirectWrite::{
         DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED,
-        DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_BOLD,
-        DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+        DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
         DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER,
         DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TRIMMING,
         DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
@@ -103,70 +102,70 @@ pub mod win {
                 let fmt_app = make_text_format(
                     &dwrite,
                     font,
-                    12.5,
-                    DWRITE_FONT_WEIGHT_BOLD,
+                    12.0,
+                    DWRITE_FONT_WEIGHT_SEMI_BOLD,
                     DWRITE_TEXT_ALIGNMENT_LEADING,
                 )?;
                 let fmt_pill = make_text_format(
                     &dwrite,
                     font,
-                    11.0,
+                    10.5,
                     DWRITE_FONT_WEIGHT_MEDIUM,
                     DWRITE_TEXT_ALIGNMENT_CENTER,
                 )?;
                 let fmt_lyric = make_text_format(
                     &dwrite,
                     font,
-                    12.5,
+                    12.0,
                     DWRITE_FONT_WEIGHT_SEMI_BOLD,
                     DWRITE_TEXT_ALIGNMENT_LEADING,
                 )?;
                 let fmt_speed = make_text_format(
                     &dwrite,
                     "Consolas",
-                    9.5,
+                    9.0,
                     DWRITE_FONT_WEIGHT_MEDIUM,
                     DWRITE_TEXT_ALIGNMENT_TRAILING,
                 )?;
                 let fmt_clock = make_text_format(
                     &dwrite,
                     font,
-                    12.5,
+                    12.0,
                     DWRITE_FONT_WEIGHT_SEMI_BOLD,
                     DWRITE_TEXT_ALIGNMENT_TRAILING,
                 )?;
                 let fmt_popup_item = make_text_format(
                     &dwrite,
                     font,
-                    12.5,
+                    12.0,
                     DWRITE_FONT_WEIGHT_NORMAL,
                     DWRITE_TEXT_ALIGNMENT_LEADING,
                 )?;
                 let fmt_popup_bold = make_text_format(
                     &dwrite,
                     font,
-                    12.5,
+                    12.0,
                     DWRITE_FONT_WEIGHT_SEMI_BOLD,
                     DWRITE_TEXT_ALIGNMENT_LEADING,
                 )?;
                 let fmt_popup_small = make_text_format(
                     &dwrite,
                     font,
-                    11.0,
+                    10.5,
                     DWRITE_FONT_WEIGHT_MEDIUM,
                     DWRITE_TEXT_ALIGNMENT_LEADING,
                 )?;
                 let fmt_popup_right = make_text_format(
                     &dwrite,
                     "Consolas",
-                    11.0,
+                    10.5,
                     DWRITE_FONT_WEIGHT_MEDIUM,
                     DWRITE_TEXT_ALIGNMENT_TRAILING,
                 )?;
                 let fmt_popup_center = make_text_format(
                     &dwrite,
                     font,
-                    11.5,
+                    11.0,
                     DWRITE_FONT_WEIGHT_SEMI_BOLD,
                     DWRITE_TEXT_ALIGNMENT_CENTER,
                 )?;
@@ -188,7 +187,6 @@ pub mod win {
             }
         }
 
-        /// Creates a per-window HwndRenderTarget and explicitly syncs its DPI to `GetDpiForWindow` (M06).
         pub fn create_target(
             &self,
             hwnd: HWND,
@@ -231,10 +229,10 @@ pub mod win {
                 if let Ok(layout) = self.dwrite.CreateTextLayout(&w, fmt, max_w, 40.0) {
                     let mut metrics = Default::default();
                     if layout.GetMetrics(&mut metrics).is_ok() {
-                        return metrics.widthIncludingTrailingWhitespace;
+                        return metrics.widthIncludingTrailingWhitespace.ceil();
                     }
                 }
-                (text.chars().count() as f32) * 8.0
+                (text.chars().count() as f32) * 8.5
             }
         }
     }
@@ -246,23 +244,23 @@ pub mod win {
         hover_bg: ID2D1SolidColorBrush,
         emerald: ID2D1SolidColorBrush,
         accent_pink: ID2D1SolidColorBrush,
-        hairline: ID2D1SolidColorBrush,
         fox_active: ID2D1SolidColorBrush,
         fox_inactive: ID2D1SolidColorBrush,
+        fox_offline: ID2D1SolidColorBrush,
     }
 
     impl BarBrushes {
         unsafe fn create(rt: &ID2D1HwndRenderTarget) -> windows::core::Result<Self> {
             Ok(Self {
-                white: rt.CreateSolidColorBrush(&rgba(248, 250, 252, 0.96), None)?,
-                white_soft: rt.CreateSolidColorBrush(&rgba(226, 232, 240, 0.72), None)?,
-                pill_bg: rt.CreateSolidColorBrush(&rgba(255, 255, 255, 0.10), None)?,
-                hover_bg: rt.CreateSolidColorBrush(&rgba(255, 255, 255, 0.20), None)?,
+                white: rt.CreateSolidColorBrush(&rgba(255, 255, 255, 0.96), None)?,
+                white_soft: rt.CreateSolidColorBrush(&rgba(235, 240, 248, 0.78), None)?,
+                pill_bg: rt.CreateSolidColorBrush(&rgba(255, 255, 255, 0.12), None)?,
+                hover_bg: rt.CreateSolidColorBrush(&rgba(255, 255, 255, 0.22), None)?,
                 emerald: rt.CreateSolidColorBrush(&rgba(52, 211, 153, 1.0), None)?,
-                accent_pink: rt.CreateSolidColorBrush(&rgba(244, 114, 182, 0.85), None)?,
-                hairline: rt.CreateSolidColorBrush(&rgba(255, 255, 255, 0.12), None)?,
+                accent_pink: rt.CreateSolidColorBrush(&rgba(244, 114, 182, 0.90), None)?,
                 fox_active: rt.CreateSolidColorBrush(&rgba(249, 115, 22, 1.0), None)?,
-                fox_inactive: rt.CreateSolidColorBrush(&rgba(148, 163, 184, 0.72), None)?,
+                fox_inactive: rt.CreateSolidColorBrush(&rgba(160, 174, 192, 0.85), None)?,
+                fox_offline: rt.CreateSolidColorBrush(&rgba(148, 163, 184, 0.45), None)?,
             })
         }
     }
@@ -328,13 +326,13 @@ pub mod win {
 
                 rt.BeginDraw();
 
-                // Semi-transparent glass tint over Acrylic, or crisp opaque dark fallback if Acrylic unavailable (M01)
-                let bg_a = if state.acrylic_supported {
-                    (state.config.bg_alpha as f32 / 255.0).clamp(0.25, 0.94)
+                // TRUE translucent clear (alpha = 0.0) when Acrylic BlurBehind is active so the
+                // blurred Windows 11 wallpaper shines cleanly through with ZERO dark band!
+                if state.acrylic_supported {
+                    rt.Clear(Some(&rgba(0, 0, 0, 0.0)));
                 } else {
-                    0.96
-                };
-                rt.Clear(Some(&rgba(18, 20, 28, bg_a)));
+                    rt.Clear(Some(&rgba(24, 26, 34, 0.92)));
+                }
 
                 let white = br.white.clone();
                 let white_soft = br.white_soft.clone();
@@ -342,78 +340,47 @@ pub mod win {
                 let hover_bg = br.hover_bg.clone();
                 let emerald = br.emerald.clone();
                 let accent_pink = br.accent_pink.clone();
-                let hairline = br.hairline.clone();
-
-                // Bottom hairline border
-                rt.DrawLine(
-                    D2D_POINT_2F { x: 0.0, y: h - 0.5 },
-                    D2D_POINT_2F { x: w, y: h - 0.5 },
-                    &hairline,
-                    1.0,
-                    None,
-                );
 
                 let mut zones = HitZones::default();
                 let cy = h * 0.5;
 
                 // ---------------- LEFT ZONE ----------------
-                let mut lx = 10.0_f32;
+                let mut lx = 12.0_f32;
 
-                // 1. macOS-style corner logo button
+                // 1. Sleek macOS-style corner menu glyph (clean diamond sparkle instead of plain dot)
                 let logo_rect = D2D_RECT_F {
                     left: lx,
-                    top: 4.0,
-                    right: lx + 26.0,
-                    bottom: h - 4.0,
+                    top: 2.0,
+                    right: lx + 24.0,
+                    bottom: h - 2.0,
                 };
                 if state.hover == HoverZone::Logo {
                     rt.FillRoundedRectangle(
                         &D2D1_ROUNDED_RECT {
                             rect: logo_rect,
-                            radiusX: 6.0,
-                            radiusY: 6.0,
+                            radiusX: 5.0,
+                            radiusY: 5.0,
                         },
                         &hover_bg,
                     );
                 }
-                rt.FillEllipse(
-                    &D2D1_ELLIPSE {
-                        point: D2D_POINT_2F {
-                            x: lx + 13.0,
-                            y: cy,
-                        },
-                        radiusX: 5.5,
-                        radiusY: 5.5,
-                    },
-                    &white,
-                );
-                rt.FillEllipse(
-                    &D2D1_ELLIPSE {
-                        point: D2D_POINT_2F {
-                            x: lx + 15.2,
-                            y: cy - 2.0,
-                        },
-                        radiusX: 2.0,
-                        radiusY: 2.0,
-                    },
-                    &pill_bg,
-                );
+                draw_mac_orb_icon(&ctx.factory, rt, lx + 12.0, cy, &white);
                 zones.logo = RectF {
                     left: logo_rect.left,
                     top: logo_rect.top,
                     right: logo_rect.right,
                     bottom: logo_rect.bottom,
                 };
-                lx += 34.0;
+                lx += 30.0;
 
-                // 2. Active foreground app name (hidden on ultra-narrow screens to prevent overlap — M09)
+                // 2. Active foreground app name
                 if state.config.show_active_app && w >= 540.0 {
                     let app_name = if state.system.active_app.is_empty() {
                         "桌面"
                     } else {
                         state.system.active_app.as_str()
                     };
-                    let max_app_w = if w < 720.0 { 90.0 } else { 140.0 };
+                    let max_app_w = if w < 720.0 { 90.0 } else { 150.0 };
                     let app_w = ctx
                         .measure_text_width(app_name, &ctx.fmt_app, max_app_w)
                         .min(max_app_w);
@@ -424,7 +391,7 @@ pub mod win {
                         D2D_RECT_F {
                             left: lx,
                             top: 0.0,
-                            right: lx + app_w + 6.0,
+                            right: lx + app_w + 8.0,
                             bottom: h,
                         },
                         &white,
@@ -432,20 +399,20 @@ pub mod win {
                     lx += app_w + 16.0;
                 }
 
-                // 3. CPU & Memory compact pills (hidden on narrow/high-DPI screens — M09)
+                // 3. Optional CPU & RAM pills (off by default)
                 if state.config.show_cpu_mem && w >= 760.0 {
                     let cpu_txt = format!("CPU {:2.0}%", state.system.cpu_pct);
-                    let cpu_w = 64.0_f32;
+                    let cpu_w = 60.0_f32;
                     rt.FillRoundedRectangle(
                         &D2D1_ROUNDED_RECT {
                             rect: D2D_RECT_F {
                                 left: lx,
-                                top: 5.0,
+                                top: 3.0,
                                 right: lx + cpu_w,
-                                bottom: h - 5.0,
+                                bottom: h - 3.0,
                             },
-                            radiusX: 6.0,
-                            radiusY: 6.0,
+                            radiusX: 5.0,
+                            radiusY: 5.0,
                         },
                         &pill_bg,
                     );
@@ -464,17 +431,17 @@ pub mod win {
                     lx += cpu_w + 6.0;
 
                     let mem_txt = format!("RAM {}%", state.system.mem_pct);
-                    let mem_w = 66.0_f32;
+                    let mem_w = 62.0_f32;
                     rt.FillRoundedRectangle(
                         &D2D1_ROUNDED_RECT {
                             rect: D2D_RECT_F {
                                 left: lx,
-                                top: 5.0,
+                                top: 3.0,
                                 right: lx + mem_w,
-                                bottom: h - 5.0,
+                                bottom: h - 3.0,
                             },
-                            radiusX: 6.0,
-                            radiusY: 6.0,
+                            radiusX: 5.0,
+                            radiusY: 5.0,
                         },
                         &pill_bg,
                     );
@@ -493,26 +460,27 @@ pub mod win {
                     lx += mem_w + 10.0;
                 }
 
-                // ---------------- RIGHT ZONE (laid out right-to-left) ----------------
-                let mut rx = w - 12.0;
+                // ---------------- RIGHT ZONE (generous padding so clock NEVER clips!) ----------------
+                let mut rx = w - 14.0;
 
-                // 1. Date & Time ("12月30日 周三 15:33")
+                // 1. Date & Time ("12月30日 周三 23:14") — clickable (Win+N right column)
                 let clock_str = format_chinese_clock();
                 let clock_w = ctx
-                    .measure_text_width(&clock_str, &ctx.fmt_clock, 180.0)
-                    .max(118.0);
+                    .measure_text_width(&clock_str, &ctx.fmt_clock, 220.0)
+                    .max(122.0)
+                    + 12.0;
                 let clock_rect = D2D_RECT_F {
-                    left: rx - clock_w - 8.0,
-                    top: 3.0,
-                    right: rx + 2.0,
-                    bottom: h - 3.0,
+                    left: rx - clock_w,
+                    top: 2.0,
+                    right: rx,
+                    bottom: h - 2.0,
                 };
                 if state.hover == HoverZone::Clock {
                     rt.FillRoundedRectangle(
                         &D2D1_ROUNDED_RECT {
                             rect: clock_rect,
-                            radiusX: 6.0,
-                            radiusY: 6.0,
+                            radiusX: 5.0,
+                            radiusY: 5.0,
                         },
                         &hover_bg,
                     );
@@ -522,9 +490,9 @@ pub mod win {
                     &clock_str,
                     &ctx.fmt_clock,
                     D2D_RECT_F {
-                        left: rx - clock_w - 4.0,
+                        left: clock_rect.left + 4.0,
                         top: 0.0,
-                        right: rx - 2.0,
+                        right: clock_rect.right - 4.0,
                         bottom: h,
                     },
                     &white,
@@ -535,44 +503,46 @@ pub mod win {
                     right: clock_rect.right,
                     bottom: clock_rect.bottom,
                 };
-                rx -= clock_w + 16.0;
+                rx -= clock_w + 6.0;
 
-                // 2. Control Center icon (between Wi-Fi and Clock — opens Win11 Quick Settings Win+A)
+                // 2. Control Center icon (opens TOP-ANCHORED Control Center popup!)
                 if rx - 28.0 > lx {
                     let cc_rect = D2D_RECT_F {
                         left: rx - 24.0,
-                        top: 3.0,
-                        right: rx + 2.0,
-                        bottom: h - 3.0,
+                        top: 2.0,
+                        right: rx,
+                        bottom: h - 2.0,
                     };
-                    if state.hover == HoverZone::ControlCenter {
+                    if state.hover == HoverZone::ControlCenter
+                        || state.active_popup == PopupKind::ControlCenter
+                    {
                         rt.FillRoundedRectangle(
                             &D2D1_ROUNDED_RECT {
                                 rect: cc_rect,
-                                radiusX: 6.0,
-                                radiusY: 6.0,
+                                radiusX: 5.0,
+                                radiusY: 5.0,
                             },
                             &hover_bg,
                         );
                     }
-                    draw_control_center_icon(rt, rx - 11.0, cy, &white);
+                    draw_control_center_icon(rt, rx - 12.0, cy, &white);
                     zones.control_center = RectF {
                         left: cc_rect.left,
                         top: cc_rect.top,
                         right: cc_rect.right,
                         bottom: cc_rect.bottom,
                     };
-                    rx -= 30.0;
+                    rx -= 28.0;
                 }
 
-                // 3. Battery pill (only on laptops with battery)
-                if state.config.show_battery && state.system.has_battery && rx - 52.0 > lx {
-                    let bat_w = 42.0_f32;
+                // 3. Optional Battery pill (off by default on desktops)
+                if state.config.show_battery && state.system.has_battery && rx - 48.0 > lx {
+                    let bat_w = 40.0_f32;
                     let bat_rect = D2D_RECT_F {
                         left: rx - bat_w,
-                        top: 6.0,
+                        top: 4.0,
                         right: rx,
-                        bottom: h - 6.0,
+                        bottom: h - 4.0,
                     };
                     let fill_brush = if state.system.battery_charging {
                         &emerald
@@ -584,8 +554,8 @@ pub mod win {
                     rt.FillRoundedRectangle(
                         &D2D1_ROUNDED_RECT {
                             rect: bat_rect,
-                            radiusX: 6.0,
-                            radiusY: 6.0,
+                            radiusX: 5.0,
+                            radiusY: 5.0,
                         },
                         fill_brush,
                     );
@@ -606,79 +576,85 @@ pub mod win {
                         },
                         &white,
                     );
-                    rx -= bat_w + 10.0;
+                    rx -= bat_w + 6.0;
                 }
 
-                // 3. Wi-Fi / Network vector icon (clickable -> opens Win11 network flyout)
+                // 4. Wi-Fi icon (opens TOP-ANCHORED Control Center popup!)
                 if rx - 28.0 > lx {
                     let wifi_rect = D2D_RECT_F {
                         left: rx - 24.0,
-                        top: 3.0,
-                        right: rx + 2.0,
-                        bottom: h - 3.0,
+                        top: 2.0,
+                        right: rx,
+                        bottom: h - 2.0,
                     };
                     if state.hover == HoverZone::Wifi {
                         rt.FillRoundedRectangle(
                             &D2D1_ROUNDED_RECT {
                                 rect: wifi_rect,
-                                radiusX: 6.0,
-                                radiusY: 6.0,
+                                radiusX: 5.0,
+                                radiusY: 5.0,
                             },
                             &hover_bg,
                         );
                     }
-                    let wifi_cx = rx - 11.0;
                     let wifi_brush = if state.system.net_connected {
                         &white
                     } else {
                         &white_soft
                     };
-                    draw_wifi_icon(rt, wifi_cx, cy + 4.0, wifi_brush);
+                    draw_wifi_icon(rt, rx - 12.0, cy + 4.0, wifi_brush);
                     zones.wifi = RectF {
                         left: wifi_rect.left,
                         top: wifi_rect.top,
                         right: wifi_rect.right,
                         bottom: wifi_rect.bottom,
                     };
-                    rx -= 30.0;
+                    rx -= 28.0;
                 }
 
-                // 4. Clash Verge Capsule + Real-time Dual-Line Speed
-                let (up_bps, down_bps) = state.effective_speed();
-                let up_txt = format!("{}↑", format_speed_compact(up_bps));
-                let down_txt = format!("{}↓", format_speed_compact(down_bps));
+                // 5. Clash Fox Capsule + Real-time Dual-Line Speed (ALWAYS visible so user can inspect/connect!)
+                if rx - 94.0 > lx {
+                    let (up_bps, down_bps) = state.effective_speed();
+                    let up_txt = format!("{}↑", format_speed_compact(up_bps));
+                    let down_txt = format!("{}↓", format_speed_compact(down_bps));
 
-                if state.clash.connected && rx - 106.0 > lx {
-                    let cap_w = 96.0_f32;
+                    let cap_w = 88.0_f32;
                     let cap_rect = D2D_RECT_F {
                         left: rx - cap_w,
-                        top: 3.0,
+                        top: 2.0,
                         right: rx,
-                        bottom: h - 3.0,
+                        bottom: h - 2.0,
                     };
-                    let bg = if state.clash_popup_open || state.hover == HoverZone::Clash {
-                        &hover_bg
-                    } else {
-                        &pill_bg
-                    };
-                    rt.FillRoundedRectangle(
-                        &D2D1_ROUNDED_RECT {
-                            rect: cap_rect,
-                            radiusX: 10.0,
-                            radiusY: 10.0,
-                        },
-                        bg,
-                    );
+                    if state.active_popup == PopupKind::Clash || state.hover == HoverZone::Clash {
+                        rt.FillRoundedRectangle(
+                            &D2D1_ROUNDED_RECT {
+                                rect: cap_rect,
+                                radiusX: 6.0,
+                                radiusY: 6.0,
+                            },
+                            &hover_bg,
+                        );
+                    }
 
-                    let icon_cx = cap_rect.left + 14.0;
-                    let fox_active = state.clash.is_proxy_active();
+                    let icon_cx = cap_rect.left + 12.0;
+                    let fox_brush = if state.clash.is_proxy_active() {
+                        &br.fox_active
+                    } else if state.clash.connected {
+                        &br.fox_inactive
+                    } else {
+                        &br.fox_offline
+                    };
                     draw_clash_fox_icon(
                         &ctx.factory,
                         rt,
                         icon_cx,
                         cy,
-                        if fox_active { &br.fox_active } else { &br.fox_inactive },
-                        if fox_active { &white } else { &white_soft },
+                        fox_brush,
+                        if state.clash.is_proxy_active() {
+                            &white
+                        } else {
+                            &white_soft
+                        },
                     );
 
                     draw_text(
@@ -686,10 +662,10 @@ pub mod win {
                         &up_txt,
                         &ctx.fmt_speed,
                         D2D_RECT_F {
-                            left: cap_rect.left + 24.0,
-                            top: 2.0,
-                            right: cap_rect.right - 8.0,
-                            bottom: cy + 1.0,
+                            left: cap_rect.left + 22.0,
+                            top: 1.0,
+                            right: cap_rect.right - 6.0,
+                            bottom: cy + 0.5,
                         },
                         &white,
                     );
@@ -698,10 +674,10 @@ pub mod win {
                         &down_txt,
                         &ctx.fmt_speed,
                         D2D_RECT_F {
-                            left: cap_rect.left + 24.0,
-                            top: cy - 1.0,
-                            right: cap_rect.right - 8.0,
-                            bottom: h - 2.0,
+                            left: cap_rect.left + 22.0,
+                            top: cy - 0.5,
+                            right: cap_rect.right - 6.0,
+                            bottom: h - 1.0,
                         },
                         &white_soft,
                     );
@@ -712,39 +688,12 @@ pub mod win {
                         right: cap_rect.right,
                         bottom: cap_rect.bottom,
                     };
-                    rx -= cap_w + 10.0;
-                } else if !state.clash.connected && rx - 80.0 > lx {
-                    let spd_w = 68.0_f32;
-                    draw_text(
-                        rt,
-                        &up_txt,
-                        &ctx.fmt_speed,
-                        D2D_RECT_F {
-                            left: rx - spd_w,
-                            top: 2.0,
-                            right: rx,
-                            bottom: cy + 1.0,
-                        },
-                        &white_soft,
-                    );
-                    draw_text(
-                        rt,
-                        &down_txt,
-                        &ctx.fmt_speed,
-                        D2D_RECT_F {
-                            left: rx - spd_w,
-                            top: cy - 1.0,
-                            right: rx,
-                            bottom: h - 2.0,
-                        },
-                        &white_soft,
-                    );
-                    rx -= spd_w + 12.0;
+                    rx -= cap_w + 8.0;
                 }
 
-                // ---------------- QQ MUSIC LYRICS / HOVER CONTROLS ZONE (ONLY WHEN VISIBLE) ----------------
+                // ---------------- QQ MUSIC LYRICS / HOVER CONTROLS (ONLY WHEN VISIBLE) ----------------
                 if state.media.visible {
-                    let avail_w = (rx - lx - 16.0).clamp(0.0, 380.0);
+                    let avail_w = (rx - lx - 14.0).clamp(0.0, 380.0);
                     if avail_w > 96.0 {
                         let is_media_hover = matches!(
                             state.hover,
@@ -755,38 +704,36 @@ pub mod win {
                         );
                         let (lyric_text, progress) =
                             state.media.current_lyric(state.config.lyric_offset_ms);
-                        // Lock constant control bar width during hover so Prev/Play/Next buttons NEVER shift when lyrics change (P1-05)
                         let pill_w = if is_media_hover {
-                            124.0_f32.min(avail_w)
+                            120.0_f32.min(avail_w)
                         } else {
                             let text_w = ctx
-                                .measure_text_width(&lyric_text, &ctx.fmt_lyric, avail_w - 36.0)
-                                .min(avail_w - 36.0);
-                            (text_w + 34.0).max(114.0).min(avail_w)
+                                .measure_text_width(&lyric_text, &ctx.fmt_lyric, avail_w - 34.0)
+                                .min(avail_w - 34.0);
+                            (text_w + 32.0).max(110.0).min(avail_w)
                         };
-                        let pill_right = rx - 6.0;
-                        let pill_left = (pill_right - pill_w).max(lx + 8.0);
+                        let pill_right = rx - 4.0;
+                        let pill_left = (pill_right - pill_w).max(lx + 6.0);
                         let pill_rect = D2D_RECT_F {
                             left: pill_left,
-                            top: 3.0,
+                            top: 2.0,
                             right: pill_right,
-                            bottom: h - 3.0,
+                            bottom: h - 2.0,
                         };
 
                         if is_media_hover {
-                            // Hover mode: show crisp Prev / Play-Pause / Next controls like macOS!
                             rt.FillRoundedRectangle(
                                 &D2D1_ROUNDED_RECT {
                                     rect: pill_rect,
-                                    radiusX: 10.0,
-                                    radiusY: 10.0,
+                                    radiusX: 6.0,
+                                    radiusY: 6.0,
                                 },
                                 &pill_bg,
                             );
 
-                            let btn_w = 28.0_f32;
+                            let btn_w = 27.0_f32;
                             let total_ctrl_w = btn_w * 3.0 + 4.0;
-                            let start_x = ((pill_left + pill_right - 22.0) * 0.5
+                            let start_x = ((pill_left + pill_right - 20.0) * 0.5
                                 - total_ctrl_w * 0.5)
                                 .max(pill_left + 4.0);
 
@@ -810,13 +757,13 @@ pub mod win {
                             };
 
                             if state.hover == HoverZone::MediaPrev {
-                                fill_rrect(rt, r_prev, 6.0, &hover_bg);
+                                fill_rrect(rt, r_prev, 5.0, &hover_bg);
                             }
                             if state.hover == HoverZone::MediaPlayPause {
-                                fill_rrect(rt, r_play, 6.0, &hover_bg);
+                                fill_rrect(rt, r_play, 5.0, &hover_bg);
                             }
                             if state.hover == HoverZone::MediaNext {
-                                fill_rrect(rt, r_next, 6.0, &hover_bg);
+                                fill_rrect(rt, r_next, 5.0, &hover_bg);
                             }
 
                             draw_prev_icon(rt, (r_prev.left + r_prev.right) * 0.5, cy, &white);
@@ -833,11 +780,10 @@ pub mod win {
                             zones.media_play_pause = r_play;
                             zones.media_next = r_next;
                         } else {
-                            // Normal mode: emerald karaoke scrolling lyrics
                             let text_rect = D2D_RECT_F {
-                                left: pill_left + 8.0,
+                                left: pill_left + 6.0,
                                 top: 0.0,
-                                right: pill_right - 24.0,
+                                right: pill_right - 22.0,
                                 bottom: h,
                             };
                             draw_text(rt, &lyric_text, &ctx.fmt_lyric, text_rect, &white_soft);
@@ -859,13 +805,12 @@ pub mod win {
                             }
                         }
 
-                        // QQ Music note badge on the right
-                        let note_cx = pill_right - 12.0;
+                        let note_cx = pill_right - 11.0;
                         rt.FillEllipse(
                             &D2D1_ELLIPSE {
                                 point: D2D_POINT_2F { x: note_cx, y: cy },
-                                radiusX: 7.5,
-                                radiusY: 7.5,
+                                radiusX: 6.8,
+                                radiusY: 6.8,
                             },
                             if state.media.is_playing {
                                 &emerald
@@ -878,9 +823,9 @@ pub mod win {
                             "♪",
                             &ctx.fmt_pill,
                             D2D_RECT_F {
-                                left: note_cx - 7.0,
+                                left: note_cx - 6.0,
                                 top: 0.0,
-                                right: note_cx + 7.0,
+                                right: note_cx + 6.0,
                                 bottom: h,
                             },
                             &white,
@@ -895,7 +840,6 @@ pub mod win {
                     }
                 }
 
-                // Commit HitZones only after EndDraw succeeds (M03)
                 if rt.EndDraw(None, None).is_ok() {
                     state.hit_zones = zones;
                 } else {
@@ -910,11 +854,17 @@ pub mod win {
     pub enum PopupAction {
         OpenClashVerge,
         ToggleSystemProxy,
+        ToggleTun,
+        CycleGroup,
         SwitchMode(String),
         SwitchNode { group: String, node: String },
         TestDelays,
         ToggleSpeedSource,
         Refresh,
+        // Top-Anchored Control Center Actions
+        ToggleMute,
+        SetVolumeSlider { left: f32, right: f32 },
+        OpenSettingsUri(String),
     }
 
     #[derive(Debug, Clone)]
@@ -963,6 +913,389 @@ pub mod win {
         }
 
         pub fn render(&mut self, ctx: &D2DContext, state: &AppState, hover_pt: Option<(f32, f32)>) {
+            match state.active_popup {
+                PopupKind::ControlCenter => self.render_control_center(ctx, state, hover_pt),
+                PopupKind::Clash | PopupKind::None => self.render_clash(ctx, state, hover_pt),
+            }
+        }
+
+        fn render_control_center(
+            &mut self,
+            ctx: &D2DContext,
+            state: &AppState,
+            hover_pt: Option<(f32, f32)>,
+        ) {
+            if self.rt.is_none() {
+                self.rt = ctx.create_target(self.hwnd, self.width, self.height).ok();
+            }
+            let Some(ref rt) = self.rt else {
+                return;
+            };
+            let mut next_hits = Vec::new();
+
+            unsafe {
+                let size = rt.GetSize();
+                let w = size.width;
+                let h = size.height;
+
+                rt.BeginDraw();
+                if state.acrylic_supported {
+                    rt.Clear(Some(&rgba(0, 0, 0, 0.0)));
+                } else {
+                    rt.Clear(Some(&rgba(24, 26, 36, 0.96)));
+                }
+
+                let (
+                    Ok(white),
+                    Ok(muted),
+                    Ok(card_bg),
+                    Ok(hover_bg),
+                    Ok(blue),
+                    Ok(indigo),
+                    Ok(border),
+                    Ok(track_bg),
+                ) = (
+                    rt.CreateSolidColorBrush(&rgba(255, 255, 255, 0.96), None),
+                    rt.CreateSolidColorBrush(&rgba(203, 213, 225, 0.78), None),
+                    rt.CreateSolidColorBrush(&rgba(255, 255, 255, 0.10), None),
+                    rt.CreateSolidColorBrush(&rgba(255, 255, 255, 0.18), None),
+                    rt.CreateSolidColorBrush(&rgba(59, 130, 246, 0.95), None),
+                    rt.CreateSolidColorBrush(&rgba(99, 102, 241, 0.95), None),
+                    rt.CreateSolidColorBrush(&rgba(255, 255, 255, 0.14), None),
+                    rt.CreateSolidColorBrush(&rgba(255, 255, 255, 0.22), None),
+                )
+                else {
+                    let _ = rt.EndDraw(None, None);
+                    self.rt = None;
+                    return;
+                };
+
+                rt.DrawRoundedRectangle(
+                    &D2D1_ROUNDED_RECT {
+                        rect: D2D_RECT_F {
+                            left: 0.5,
+                            top: 0.5,
+                            right: w - 0.5,
+                            bottom: h - 0.5,
+                        },
+                        radiusX: 12.0,
+                        radiusY: 12.0,
+                    },
+                    &border,
+                    1.0,
+                    None,
+                );
+
+                let is_hovered = |r: RectF| -> bool {
+                    hover_pt.map(|(hx, hy)| r.contains(hx, hy)).unwrap_or(false)
+                };
+
+                let pad = 12.0_f32;
+                let mut y = 12.0_f32;
+
+                // Row 1: Two macOS glass cards (Network + Bluetooth)
+                let gap = 8.0_f32;
+                let half_w = (w - pad * 2.0 - gap) * 0.5;
+
+                // Card A: Network / Wi-Fi
+                let r_net = RectF {
+                    left: pad,
+                    top: y,
+                    right: pad + half_w,
+                    bottom: y + 58.0,
+                };
+                fill_rrect(
+                    rt,
+                    r_net,
+                    10.0,
+                    if is_hovered(r_net) { &hover_bg } else { &card_bg },
+                );
+                rt.FillEllipse(
+                    &D2D1_ELLIPSE {
+                        point: D2D_POINT_2F {
+                            x: r_net.left + 22.0,
+                            y: r_net.top + 29.0,
+                        },
+                        radiusX: 13.0,
+                        radiusY: 13.0,
+                    },
+                    if state.system.net_connected { &blue } else { &track_bg },
+                );
+                draw_wifi_icon(rt, r_net.left + 22.0, r_net.top + 33.0, &white);
+                draw_text(
+                    rt,
+                    "网络",
+                    &ctx.fmt_popup_bold,
+                    D2D_RECT_F {
+                        left: r_net.left + 42.0,
+                        top: r_net.top + 10.0,
+                        right: r_net.right - 8.0,
+                        bottom: r_net.top + 28.0,
+                    },
+                    &white,
+                );
+                draw_text(
+                    rt,
+                    if state.system.net_connected {
+                        "已连接 ↗"
+                    } else {
+                        "未连接 ↗"
+                    },
+                    &ctx.fmt_popup_small,
+                    D2D_RECT_F {
+                        left: r_net.left + 42.0,
+                        top: r_net.top + 28.0,
+                        right: r_net.right - 8.0,
+                        bottom: r_net.top + 46.0,
+                    },
+                    &muted,
+                );
+                next_hits.push(PopupHit {
+                    rect: r_net,
+                    action: PopupAction::OpenSettingsUri("ms-settings:network".to_string()),
+                });
+
+                // Card B: Bluetooth
+                let r_bt = RectF {
+                    left: pad + half_w + gap,
+                    top: y,
+                    right: w - pad,
+                    bottom: y + 58.0,
+                };
+                fill_rrect(
+                    rt,
+                    r_bt,
+                    10.0,
+                    if is_hovered(r_bt) { &hover_bg } else { &card_bg },
+                );
+                rt.FillEllipse(
+                    &D2D1_ELLIPSE {
+                        point: D2D_POINT_2F {
+                            x: r_bt.left + 22.0,
+                            y: r_bt.top + 29.0,
+                        },
+                        radiusX: 13.0,
+                        radiusY: 13.0,
+                    },
+                    &indigo,
+                );
+                draw_text(
+                    rt,
+                    "ᛒ",
+                    &ctx.fmt_popup_center,
+                    D2D_RECT_F {
+                        left: r_bt.left + 10.0,
+                        top: r_bt.top + 16.0,
+                        right: r_bt.left + 34.0,
+                        bottom: r_bt.top + 42.0,
+                    },
+                    &white,
+                );
+                draw_text(
+                    rt,
+                    "蓝牙",
+                    &ctx.fmt_popup_bold,
+                    D2D_RECT_F {
+                        left: r_bt.left + 42.0,
+                        top: r_bt.top + 10.0,
+                        right: r_bt.right - 8.0,
+                        bottom: r_bt.top + 28.0,
+                    },
+                    &white,
+                );
+                draw_text(
+                    rt,
+                    "设备管理 ↗",
+                    &ctx.fmt_popup_small,
+                    D2D_RECT_F {
+                        left: r_bt.left + 42.0,
+                        top: r_bt.top + 28.0,
+                        right: r_bt.right - 8.0,
+                        bottom: r_bt.top + 46.0,
+                    },
+                    &muted,
+                );
+                next_hits.push(PopupHit {
+                    rect: r_bt,
+                    action: PopupAction::OpenSettingsUri("ms-settings:bluetooth".to_string()),
+                });
+                y += 68.0;
+
+                // Row 2: Real Core Audio Volume Slider Card (macOS pill slider!)
+                let r_vol_card = RectF {
+                    left: pad,
+                    top: y,
+                    right: w - pad,
+                    bottom: y + 68.0,
+                };
+                fill_rrect(rt, r_vol_card, 10.0, &card_bg);
+
+                draw_text(
+                    rt,
+                    "声音",
+                    &ctx.fmt_popup_bold,
+                    D2D_RECT_F {
+                        left: r_vol_card.left + 12.0,
+                        top: r_vol_card.top + 8.0,
+                        right: r_vol_card.left + 80.0,
+                        bottom: r_vol_card.top + 26.0,
+                    },
+                    &white,
+                );
+                let vol_pct = (state.audio.volume * 100.0).round() as u32;
+                let vol_str = if state.audio.muted {
+                    "已静音".to_string()
+                } else {
+                    format!("{}%", vol_pct)
+                };
+                draw_text(
+                    rt,
+                    &vol_str,
+                    &ctx.fmt_popup_right,
+                    D2D_RECT_F {
+                        left: r_vol_card.right - 80.0,
+                        top: r_vol_card.top + 8.0,
+                        right: r_vol_card.right - 12.0,
+                        bottom: r_vol_card.top + 26.0,
+                    },
+                    &muted,
+                );
+
+                // Mute button
+                let r_mute = RectF {
+                    left: r_vol_card.left + 10.0,
+                    top: r_vol_card.top + 32.0,
+                    right: r_vol_card.left + 36.0,
+                    bottom: r_vol_card.top + 56.0,
+                };
+                if is_hovered(r_mute) {
+                    fill_rrect(rt, r_mute, 6.0, &hover_bg);
+                }
+                draw_text(
+                    rt,
+                    if state.audio.muted || vol_pct == 0 {
+                        "🔇"
+                    } else {
+                        "🔊"
+                    },
+                    &ctx.fmt_popup_center,
+                    D2D_RECT_F {
+                        left: r_mute.left,
+                        top: r_mute.top,
+                        right: r_mute.right,
+                        bottom: r_mute.bottom,
+                    },
+                    &white,
+                );
+                next_hits.push(PopupHit {
+                    rect: r_mute,
+                    action: PopupAction::ToggleMute,
+                });
+
+                // Interactive Volume Pill Track
+                let track_left = r_vol_card.left + 42.0;
+                let track_right = r_vol_card.right - 14.0;
+                let track_top = r_vol_card.top + 36.0;
+                let track_bot = r_vol_card.top + 52.0;
+                let track_r = (track_bot - track_top) * 0.5;
+                fill_rrect(
+                    rt,
+                    RectF {
+                        left: track_left,
+                        top: track_top,
+                        right: track_right,
+                        bottom: track_bot,
+                    },
+                    track_r,
+                    &track_bg,
+                );
+
+                let fill_ratio = if state.audio.muted {
+                    0.0
+                } else {
+                    state.audio.volume.clamp(0.0, 1.0)
+                };
+                let fill_w = ((track_right - track_left) * fill_ratio).max(track_r * 2.0);
+                if fill_ratio > 0.01 {
+                    fill_rrect(
+                        rt,
+                        RectF {
+                            left: track_left,
+                            top: track_top,
+                            right: (track_left + fill_w).min(track_right),
+                            bottom: track_bot,
+                        },
+                        track_r,
+                        &white,
+                    );
+                }
+                next_hits.push(PopupHit {
+                    rect: RectF {
+                        left: track_left - 4.0,
+                        top: track_top - 4.0,
+                        right: track_right + 4.0,
+                        bottom: track_bot + 4.0,
+                    },
+                    action: PopupAction::SetVolumeSlider {
+                        left: track_left,
+                        right: track_right,
+                    },
+                });
+                y += 78.0;
+
+                // Row 3: Quick System Setting Pills (Display / Sound / All Settings)
+                let btn_w = (w - pad * 2.0 - 12.0) / 3.0;
+                let quick_items = [
+                    ("显示设置", "ms-settings:display"),
+                    ("音频输出", "ms-settings:sound"),
+                    ("全部设置", "ms-settings:"),
+                ];
+                for (i, (label, uri)) in quick_items.iter().enumerate() {
+                    let left = pad + (i as f32) * (btn_w + 6.0);
+                    let r = RectF {
+                        left,
+                        top: y,
+                        right: left + btn_w,
+                        bottom: y + 32.0,
+                    };
+                    fill_rrect(
+                        rt,
+                        r,
+                        8.0,
+                        if is_hovered(r) { &hover_bg } else { &card_bg },
+                    );
+                    draw_text(
+                        rt,
+                        label,
+                        &ctx.fmt_popup_center,
+                        D2D_RECT_F {
+                            left: r.left,
+                            top: r.top,
+                            right: r.right,
+                            bottom: r.bottom,
+                        },
+                        &white,
+                    );
+                    next_hits.push(PopupHit {
+                        rect: r,
+                        action: PopupAction::OpenSettingsUri((*uri).to_string()),
+                    });
+                }
+
+                if rt.EndDraw(None, None).is_ok() {
+                    self.hits = next_hits;
+                } else {
+                    self.rt = None;
+                }
+            }
+        }
+
+        fn render_clash(
+            &mut self,
+            ctx: &D2DContext,
+            state: &AppState,
+            hover_pt: Option<(f32, f32)>,
+        ) {
             if self.rt.is_none() {
                 self.rt = ctx.create_target(self.hwnd, self.width, self.height).ok();
             }
@@ -978,16 +1311,19 @@ pub mod win {
                 let h = size.height;
 
                 rt.BeginDraw();
-                let pop_a = if state.acrylic_supported { 0.86 } else { 0.97 };
-                rt.Clear(Some(&rgba(24, 26, 34, pop_a)));
+                if state.acrylic_supported {
+                    rt.Clear(Some(&rgba(0, 0, 0, 0.0)));
+                } else {
+                    rt.Clear(Some(&rgba(24, 26, 36, 0.96)));
+                }
 
                 let brushes = (
-                    rt.CreateSolidColorBrush(&rgba(248, 250, 252, 0.96), None),
-                    rt.CreateSolidColorBrush(&rgba(148, 163, 184, 0.90), None),
-                    rt.CreateSolidColorBrush(&rgba(255, 255, 255, 0.14), None),
-                    rt.CreateSolidColorBrush(&rgba(59, 130, 246, 0.72), None),
-                    rt.CreateSolidColorBrush(&rgba(255, 255, 255, 0.08), None),
-                    rt.CreateSolidColorBrush(&rgba(255, 255, 255, 0.10), None),
+                    rt.CreateSolidColorBrush(&rgba(255, 255, 255, 0.96), None),
+                    rt.CreateSolidColorBrush(&rgba(176, 188, 206, 0.88), None),
+                    rt.CreateSolidColorBrush(&rgba(255, 255, 255, 0.16), None),
+                    rt.CreateSolidColorBrush(&rgba(59, 130, 246, 0.80), None),
+                    rt.CreateSolidColorBrush(&rgba(255, 255, 255, 0.09), None),
+                    rt.CreateSolidColorBrush(&rgba(255, 255, 255, 0.12), None),
                     rt.CreateSolidColorBrush(&rgba(52, 211, 153, 1.0), None),
                     rt.CreateSolidColorBrush(&rgba(251, 191, 36, 1.0), None),
                 );
@@ -1015,8 +1351,8 @@ pub mod win {
                             right: w - 0.5,
                             bottom: h - 0.5,
                         },
-                        radiusX: 10.0,
-                        radiusY: 10.0,
+                        radiusX: 12.0,
+                        radiusY: 12.0,
                     },
                     &divider,
                     1.0,
@@ -1025,7 +1361,6 @@ pub mod win {
 
                 let pad = 10.0_f32;
                 let mut y = 8.0_f32;
-
                 let is_hovered = |r: RectF| -> bool {
                     hover_pt.map(|(hx, hy)| r.contains(hx, hy)).unwrap_or(false)
                 };
@@ -1058,25 +1393,91 @@ pub mod win {
                 });
                 y += 30.0;
 
-                // Row 2: Connected status (dot color reflects active proxy state)
+                if !state.clash.connected {
+                    // Clean Offline Panel
+                    draw_text(
+                        rt,
+                        "未连接到 Clash Verge 内核",
+                        &ctx.fmt_popup_small,
+                        D2D_RECT_F {
+                            left: pad + 8.0,
+                            top: y,
+                            right: w - pad - 8.0,
+                            bottom: y + 22.0,
+                        },
+                        &amber,
+                    );
+                    y += 24.0;
+                    draw_text(
+                        rt,
+                        "请确认 Clash Verge 正在运行，或点下方重连",
+                        &ctx.fmt_popup_small,
+                        D2D_RECT_F {
+                            left: pad + 8.0,
+                            top: y,
+                            right: w - pad - 8.0,
+                            bottom: y + 22.0,
+                        },
+                        &muted,
+                    );
+                    y += 28.0;
+
+                    let r_ref = RectF {
+                        left: pad,
+                        top: y,
+                        right: w - pad,
+                        bottom: y + 28.0,
+                    };
+                    fill_rrect(
+                        rt,
+                        r_ref,
+                        6.0,
+                        if is_hovered(r_ref) { &hover_bg } else { &pill_bg },
+                    );
+                    draw_text(
+                        rt,
+                        "重新探测 Clash 内核",
+                        &ctx.fmt_popup_center,
+                        D2D_RECT_F {
+                            left: r_ref.left,
+                            top: r_ref.top,
+                            right: r_ref.right,
+                            bottom: r_ref.bottom,
+                        },
+                        &white,
+                    );
+                    next_hits.push(PopupHit {
+                        rect: r_ref,
+                        action: PopupAction::Refresh,
+                    });
+
+                    if rt.EndDraw(None, None).is_ok() {
+                        self.hits = next_hits;
+                    } else {
+                        self.rt = None;
+                    }
+                    return;
+                }
+
+                // Row 2: Connected status
                 let proxy_active = state.clash.is_proxy_active();
                 rt.FillEllipse(
                     &D2D1_ELLIPSE {
                         point: D2D_POINT_2F {
                             x: pad + 12.0,
-                            y: y + 12.0,
+                            y: y + 11.0,
                         },
-                        radiusX: 4.0,
-                        radiusY: 4.0,
+                        radiusX: 3.8,
+                        radiusY: 3.8,
                     },
                     if proxy_active { &emerald } else { &muted },
                 );
                 let conn_txt = if proxy_active {
                     format!("已连接: {}", state.clash.current_node)
-                } else if !state.clash.system_proxy_enabled {
-                    format!("代理已关 · {}", state.clash.current_node)
+                } else if state.clash.mode == "direct" {
+                    format!("直连模式 · {}", state.clash.current_node)
                 } else {
-                    format!("直连中 · {}", state.clash.current_node)
+                    format!("代理未开 · {}", state.clash.current_node)
                 };
                 draw_text(
                     rt,
@@ -1086,23 +1487,29 @@ pub mod win {
                         left: pad + 22.0,
                         top: y,
                         right: w - pad - 6.0,
-                        bottom: y + 24.0,
+                        bottom: y + 22.0,
                     },
                     if proxy_active { &white } else { &muted },
                 );
-                y += 26.0;
+                y += 24.0;
 
-                // Row 2.5: System Proxy Toggle Switch
+                // Row 2.5: System Proxy Switch (or TUN status)
                 let r_sysproxy = RectF {
                     left: pad,
                     top: y,
                     right: w - pad,
-                    bottom: y + 28.0,
+                    bottom: y + 26.0,
                 };
                 if is_hovered(r_sysproxy) {
                     fill_rrect(rt, r_sysproxy, 6.0, &hover_bg);
                 }
-                let sp_label = if state.clash.system_proxy_enabled {
+                let sp_label = if state.clash.proxy_guard_enabled {
+                    if state.clash.system_proxy_enabled {
+                        "系统代理：开 (Verge守卫中)"
+                    } else {
+                        "系统代理：关 (Verge守卫中)"
+                    }
+                } else if state.clash.system_proxy_enabled {
                     "系统代理：已开启"
                 } else {
                     "系统代理：已关闭"
@@ -1114,7 +1521,7 @@ pub mod win {
                     D2D_RECT_F {
                         left: r_sysproxy.left + 8.0,
                         top: r_sysproxy.top,
-                        right: r_sysproxy.right - 46.0,
+                        right: r_sysproxy.right - 44.0,
                         bottom: r_sysproxy.bottom,
                     },
                     if state.clash.system_proxy_enabled {
@@ -1123,11 +1530,10 @@ pub mod win {
                         &muted
                     },
                 );
-                // macOS-style pill toggle switch on the right
-                let sw_w = 32.0_f32;
-                let sw_h = 17.0_f32;
+                let sw_w = 30.0_f32;
+                let sw_h = 16.0_f32;
                 let sw_left = r_sysproxy.right - sw_w - 8.0;
-                let sw_top = r_sysproxy.top + (28.0 - sw_h) * 0.5;
+                let sw_top = r_sysproxy.top + (26.0 - sw_h) * 0.5;
                 fill_rrect(
                     rt,
                     RectF {
@@ -1154,8 +1560,8 @@ pub mod win {
                             x: knob_cx,
                             y: sw_top + sw_h * 0.5,
                         },
-                        radiusX: 6.5,
-                        radiusY: 6.5,
+                        radiusX: 6.0,
+                        radiusY: 6.0,
                     },
                     &white,
                 );
@@ -1163,12 +1569,12 @@ pub mod win {
                     rect: r_sysproxy,
                     action: PopupAction::ToggleSystemProxy,
                 });
-                y += 30.0;
+                y += 28.0;
 
                 draw_divider(rt, pad, w - pad, y, &divider);
-                y += 8.0;
+                y += 7.0;
 
-                // Row 3: Routing Mode Segmented Control
+                // Row 3: Routing Mode Segmented Control (Rule / Global / Direct — Mihomo Kernel Sync!)
                 let seg_w = ((w - pad * 2.0 - 8.0) / 3.0).max(40.0);
                 let modes = [
                     ("rule", "规则模式"),
@@ -1181,7 +1587,7 @@ pub mod win {
                         left,
                         top: y,
                         right: left + seg_w,
-                        bottom: y + 26.0,
+                        bottom: y + 25.0,
                     };
                     let active = state.clash.mode == *key;
                     let brush = if active {
@@ -1209,22 +1615,33 @@ pub mod win {
                         action: PopupAction::SwitchMode((*key).to_string()),
                     });
                 }
-                y += 34.0;
+                y += 32.0;
 
                 draw_divider(rt, pad, w - pad, y, &divider);
                 y += 6.0;
 
-                // Node List Header
+                // Node List Header (clickable to cycle proxy groups!)
                 let max_visible = state.popup_max_rows.max(1);
                 let total_nodes = state.clash.nodes.len();
-                let header_txt = if total_nodes > max_visible {
+                let group_hint = if state.clash.available_groups.len() > 1 {
+                    format!("节点组: {} (点击切换组)", state.clash.active_group)
+                } else if total_nodes > max_visible {
                     format!("服务器节点 · {} (滚轮翻页)", state.clash.active_group)
                 } else {
                     format!("服务器节点 · {}", state.clash.active_group)
                 };
+                let r_grp = RectF {
+                    left: pad,
+                    top: y,
+                    right: w - pad,
+                    bottom: y + 20.0,
+                };
+                if state.clash.available_groups.len() > 1 && is_hovered(r_grp) {
+                    fill_rrect(rt, r_grp, 4.0, &hover_bg);
+                }
                 draw_text(
                     rt,
-                    &header_txt,
+                    &group_hint,
                     &ctx.fmt_popup_small,
                     D2D_RECT_F {
                         left: pad + 6.0,
@@ -1234,9 +1651,15 @@ pub mod win {
                     },
                     &muted,
                 );
+                if state.clash.available_groups.len() > 1 {
+                    next_hits.push(PopupHit {
+                        rect: r_grp,
+                        action: PopupAction::CycleGroup,
+                    });
+                }
                 y += 22.0;
 
-                // Scrollable dynamic-row node list (M08)
+                // Scrollable node list
                 let max_off = total_nodes.saturating_sub(max_visible);
                 let offset = state.node_scroll_offset.min(max_off);
                 let visible_slice =
@@ -1248,7 +1671,7 @@ pub mod win {
                         left: pad,
                         top: y,
                         right: w - pad,
-                        bottom: y + 26.0,
+                        bottom: y + 25.0,
                     };
                     let is_current = state.clash.current_node == node.name
                         || state
@@ -1304,7 +1727,7 @@ pub mod win {
                             node: node.name.clone(),
                         },
                     });
-                    y += 27.0;
+                    y += 26.0;
                 }
 
                 if visible_slice.is_empty() {
@@ -1328,28 +1751,27 @@ pub mod win {
                 y += 6.0;
 
                 // Bottom actions
-                let test_label = if state.clash.testing_delay {
-                    "连通性测试 (测速中...)"
-                } else {
-                    "连通性测试"
-                };
                 let r_test = RectF {
                     left: pad,
                     top: y,
                     right: w - pad,
-                    bottom: y + 26.0,
+                    bottom: y + 25.0,
                 };
                 if is_hovered(r_test) {
                     fill_rrect(rt, r_test, 6.0, &hover_bg);
                 }
                 draw_text(
                     rt,
-                    test_label,
+                    if state.clash.testing_delay {
+                        "连通性测试 (测速中...)"
+                    } else {
+                        "连通性测试"
+                    },
                     &ctx.fmt_popup_item,
                     D2D_RECT_F {
                         left: r_test.left + 8.0,
                         top: r_test.top,
-                        right: r_test.right - 80.0,
+                        right: r_test.right - 108.0,
                         bottom: r_test.bottom,
                     },
                     &white,
@@ -1360,7 +1782,7 @@ pub mod win {
                         &state.clash.status_hint,
                         &ctx.fmt_popup_right,
                         D2D_RECT_F {
-                            left: r_test.right - 90.0,
+                            left: r_test.right - 115.0,
                             top: r_test.top,
                             right: r_test.right - 8.0,
                             bottom: r_test.bottom,
@@ -1372,7 +1794,7 @@ pub mod win {
                     rect: r_test,
                     action: PopupAction::TestDelays,
                 });
-                y += 27.0;
+                y += 26.0;
 
                 let speed_label = match state.config.speed_source {
                     SpeedSource::Clash => "切换速度视图 (当前: 代理流量)",
@@ -1382,7 +1804,7 @@ pub mod win {
                     left: pad,
                     top: y,
                     right: w - pad,
-                    bottom: y + 26.0,
+                    bottom: y + 25.0,
                 };
                 if is_hovered(r_spd) {
                     fill_rrect(rt, r_spd, 6.0, &hover_bg);
@@ -1403,32 +1825,36 @@ pub mod win {
                     rect: r_spd,
                     action: PopupAction::ToggleSpeedSource,
                 });
-                y += 27.0;
+                y += 26.0;
 
-                let r_ref = RectF {
+                let r_tun = RectF {
                     left: pad,
                     top: y,
                     right: w - pad,
-                    bottom: y + 26.0,
+                    bottom: y + 25.0,
                 };
-                if is_hovered(r_ref) {
-                    fill_rrect(rt, r_ref, 6.0, &hover_bg);
+                if is_hovered(r_tun) {
+                    fill_rrect(rt, r_tun, 6.0, &hover_bg);
                 }
                 draw_text(
                     rt,
-                    "刷新状态与节点",
+                    if state.clash.tun_enabled {
+                        "TUN 虚拟网卡：已开启 (点击关闭)"
+                    } else {
+                        "TUN 虚拟网卡：已关闭 (点击开启)"
+                    },
                     &ctx.fmt_popup_item,
                     D2D_RECT_F {
-                        left: r_ref.left + 8.0,
-                        top: r_ref.top,
-                        right: r_ref.right - 8.0,
-                        bottom: r_ref.bottom,
+                        left: r_tun.left + 8.0,
+                        top: r_tun.top,
+                        right: r_tun.right - 8.0,
+                        bottom: r_tun.bottom,
                     },
-                    &muted,
+                    if state.clash.tun_enabled { &emerald } else { &muted },
                 );
                 next_hits.push(PopupHit {
-                    rect: r_ref,
-                    action: PopupAction::Refresh,
+                    rect: r_tun,
+                    action: PopupAction::ToggleTun,
                 });
 
                 if rt.EndDraw(None, None).is_ok() {
@@ -1500,39 +1926,69 @@ pub mod win {
         }
     }
 
+    /// Draws a sleek 4-point diamond/sparkle icon in the top-left corner.
+    unsafe fn draw_mac_orb_icon(
+        factory: &ID2D1Factory,
+        rt: &ID2D1HwndRenderTarget,
+        cx: f32,
+        cy: f32,
+        brush: &ID2D1SolidColorBrush,
+    ) {
+        if let Ok(geom) = factory.CreatePathGeometry() {
+            if let Ok(sink) = geom.Open() {
+                sink.BeginFigure(
+                    D2D_POINT_2F { x: cx, y: cy - 6.0 },
+                    D2D1_FIGURE_BEGIN_FILLED,
+                );
+                sink.AddLines(&[
+                    D2D_POINT_2F { x: cx + 2.2, y: cy - 2.2 },
+                    D2D_POINT_2F { x: cx + 6.0, y: cy },
+                    D2D_POINT_2F { x: cx + 2.2, y: cy + 2.2 },
+                    D2D_POINT_2F { x: cx, y: cy + 6.0 },
+                    D2D_POINT_2F { x: cx - 2.2, y: cy + 2.2 },
+                    D2D_POINT_2F { x: cx - 6.0, y: cy },
+                    D2D_POINT_2F { x: cx - 2.2, y: cy - 2.2 },
+                ]);
+                sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+                if sink.Close().is_ok() {
+                    rt.FillGeometry(&geom, brush, None);
+                }
+            }
+        }
+    }
+
     unsafe fn draw_prev_icon(
         rt: &ID2D1HwndRenderTarget,
         cx: f32,
         cy: f32,
         brush: &ID2D1SolidColorBrush,
     ) {
-        // Vertical bar on left + left-pointing triangle outline (matching macOS style)
         rt.DrawLine(
-            D2D_POINT_2F { x: cx - 5.0, y: cy - 5.0 },
-            D2D_POINT_2F { x: cx - 5.0, y: cy + 5.0 },
+            D2D_POINT_2F { x: cx - 4.5, y: cy - 4.5 },
+            D2D_POINT_2F { x: cx - 4.5, y: cy + 4.5 },
             brush,
-            1.6,
+            1.5,
             None,
         );
         rt.DrawLine(
-            D2D_POINT_2F { x: cx + 4.5, y: cy - 5.0 },
-            D2D_POINT_2F { x: cx - 3.5, y: cy },
+            D2D_POINT_2F { x: cx + 4.0, y: cy - 4.5 },
+            D2D_POINT_2F { x: cx - 3.0, y: cy },
             brush,
-            1.6,
+            1.5,
             None,
         );
         rt.DrawLine(
-            D2D_POINT_2F { x: cx - 3.5, y: cy },
-            D2D_POINT_2F { x: cx + 4.5, y: cy + 5.0 },
+            D2D_POINT_2F { x: cx - 3.0, y: cy },
+            D2D_POINT_2F { x: cx + 4.0, y: cy + 4.5 },
             brush,
-            1.6,
+            1.5,
             None,
         );
         rt.DrawLine(
-            D2D_POINT_2F { x: cx + 4.5, y: cy - 5.0 },
-            D2D_POINT_2F { x: cx + 4.5, y: cy + 5.0 },
+            D2D_POINT_2F { x: cx + 4.0, y: cy - 4.5 },
+            D2D_POINT_2F { x: cx + 4.0, y: cy + 4.5 },
             brush,
-            1.6,
+            1.5,
             None,
         );
     }
@@ -1543,33 +1999,32 @@ pub mod win {
         cy: f32,
         brush: &ID2D1SolidColorBrush,
     ) {
-        // Right-pointing triangle outline + vertical bar on right
         rt.DrawLine(
-            D2D_POINT_2F { x: cx - 4.5, y: cy - 5.0 },
-            D2D_POINT_2F { x: cx + 3.5, y: cy },
+            D2D_POINT_2F { x: cx - 4.0, y: cy - 4.5 },
+            D2D_POINT_2F { x: cx + 3.0, y: cy },
             brush,
-            1.6,
+            1.5,
             None,
         );
         rt.DrawLine(
-            D2D_POINT_2F { x: cx + 3.5, y: cy },
-            D2D_POINT_2F { x: cx - 4.5, y: cy + 5.0 },
+            D2D_POINT_2F { x: cx + 3.0, y: cy },
+            D2D_POINT_2F { x: cx - 4.0, y: cy + 4.5 },
             brush,
-            1.6,
+            1.5,
             None,
         );
         rt.DrawLine(
-            D2D_POINT_2F { x: cx - 4.5, y: cy - 5.0 },
-            D2D_POINT_2F { x: cx - 4.5, y: cy + 5.0 },
+            D2D_POINT_2F { x: cx - 4.0, y: cy - 4.5 },
+            D2D_POINT_2F { x: cx - 4.0, y: cy + 4.5 },
             brush,
-            1.6,
+            1.5,
             None,
         );
         rt.DrawLine(
-            D2D_POINT_2F { x: cx + 5.0, y: cy - 5.0 },
-            D2D_POINT_2F { x: cx + 5.0, y: cy + 5.0 },
+            D2D_POINT_2F { x: cx + 4.5, y: cy - 4.5 },
+            D2D_POINT_2F { x: cx + 4.5, y: cy + 4.5 },
             brush,
-            1.6,
+            1.5,
             None,
         );
     }
@@ -1583,45 +2038,44 @@ pub mod win {
     ) {
         if is_playing {
             rt.DrawLine(
-                D2D_POINT_2F { x: cx - 3.0, y: cy - 5.5 },
-                D2D_POINT_2F { x: cx - 3.0, y: cy + 5.5 },
+                D2D_POINT_2F { x: cx - 2.6, y: cy - 5.0 },
+                D2D_POINT_2F { x: cx - 2.6, y: cy + 5.0 },
                 brush,
-                2.0,
+                1.9,
                 None,
             );
             rt.DrawLine(
-                D2D_POINT_2F { x: cx + 3.0, y: cy - 5.5 },
-                D2D_POINT_2F { x: cx + 3.0, y: cy + 5.5 },
+                D2D_POINT_2F { x: cx + 2.6, y: cy - 5.0 },
+                D2D_POINT_2F { x: cx + 2.6, y: cy + 5.0 },
                 brush,
-                2.0,
+                1.9,
                 None,
             );
         } else {
             rt.DrawLine(
-                D2D_POINT_2F { x: cx - 3.5, y: cy - 5.5 },
-                D2D_POINT_2F { x: cx + 5.0, y: cy },
+                D2D_POINT_2F { x: cx - 3.2, y: cy - 5.0 },
+                D2D_POINT_2F { x: cx + 4.6, y: cy },
                 brush,
-                1.7,
+                1.6,
                 None,
             );
             rt.DrawLine(
-                D2D_POINT_2F { x: cx + 5.0, y: cy },
-                D2D_POINT_2F { x: cx - 3.5, y: cy + 5.5 },
+                D2D_POINT_2F { x: cx + 4.6, y: cy },
+                D2D_POINT_2F { x: cx - 3.2, y: cy + 5.0 },
                 brush,
-                1.7,
+                1.6,
                 None,
             );
             rt.DrawLine(
-                D2D_POINT_2F { x: cx - 3.5, y: cy - 5.5 },
-                D2D_POINT_2F { x: cx - 3.5, y: cy + 5.5 },
+                D2D_POINT_2F { x: cx - 3.2, y: cy - 5.0 },
+                D2D_POINT_2F { x: cx - 3.2, y: cy + 5.0 },
                 brush,
-                1.7,
+                1.6,
                 None,
             );
         }
     }
 
-    /// Draws a crisp geometric Clash Fox head icon using Direct2D PathGeometry.
     unsafe fn draw_clash_fox_icon(
         factory: &ID2D1Factory,
         rt: &ID2D1HwndRenderTarget,
@@ -1632,18 +2086,17 @@ pub mod win {
     ) {
         if let Ok(geom) = factory.CreatePathGeometry() {
             if let Ok(sink) = geom.Open() {
-                // Stylized fox head with pointed ears & chin
                 sink.BeginFigure(
-                    D2D_POINT_2F { x: cx - 6.2, y: cy - 6.8 }, // Left ear tip
+                    D2D_POINT_2F { x: cx - 5.6, y: cy - 6.0 },
                     D2D1_FIGURE_BEGIN_FILLED,
                 );
                 sink.AddLines(&[
-                    D2D_POINT_2F { x: cx - 2.4, y: cy - 3.6 }, // Left ear inner
-                    D2D_POINT_2F { x: cx + 2.4, y: cy - 3.6 }, // Right ear inner
-                    D2D_POINT_2F { x: cx + 6.2, y: cy - 6.8 }, // Right ear tip
-                    D2D_POINT_2F { x: cx + 7.2, y: cy + 0.6 }, // Right cheek
-                    D2D_POINT_2F { x: cx, y: cy + 7.2 },       // Chin / nose tip
-                    D2D_POINT_2F { x: cx - 7.2, y: cy + 0.6 }, // Left cheek
+                    D2D_POINT_2F { x: cx - 2.2, y: cy - 3.2 },
+                    D2D_POINT_2F { x: cx + 2.2, y: cy - 3.2 },
+                    D2D_POINT_2F { x: cx + 5.6, y: cy - 6.0 },
+                    D2D_POINT_2F { x: cx + 6.5, y: cy + 0.5 },
+                    D2D_POINT_2F { x: cx, y: cy + 6.5 },
+                    D2D_POINT_2F { x: cx - 6.5, y: cy + 0.5 },
                 ]);
                 sink.EndFigure(D2D1_FIGURE_END_CLOSED);
                 if sink.Close().is_ok() {
@@ -1651,28 +2104,27 @@ pub mod win {
                 }
             }
         }
-        // Bright inner fox eyes & nose dot for crisp readability at 16px
         rt.FillEllipse(
             &D2D1_ELLIPSE {
-                point: D2D_POINT_2F { x: cx - 2.5, y: cy + 0.3 },
-                radiusX: 1.1,
-                radiusY: 1.1,
-            },
-            accent_brush,
-        );
-        rt.FillEllipse(
-            &D2D1_ELLIPSE {
-                point: D2D_POINT_2F { x: cx + 2.5, y: cy + 0.3 },
-                radiusX: 1.1,
-                radiusY: 1.1,
-            },
-            accent_brush,
-        );
-        rt.FillEllipse(
-            &D2D1_ELLIPSE {
-                point: D2D_POINT_2F { x: cx, y: cy + 4.4 },
-                radiusX: 1.2,
+                point: D2D_POINT_2F { x: cx - 2.2, y: cy + 0.2 },
+                radiusX: 1.0,
                 radiusY: 1.0,
+            },
+            accent_brush,
+        );
+        rt.FillEllipse(
+            &D2D1_ELLIPSE {
+                point: D2D_POINT_2F { x: cx + 2.2, y: cy + 0.2 },
+                radiusX: 1.0,
+                radiusY: 1.0,
+            },
+            accent_brush,
+        );
+        rt.FillEllipse(
+            &D2D1_ELLIPSE {
+                point: D2D_POINT_2F { x: cx, y: cy + 4.0 },
+                radiusX: 1.1,
+                radiusY: 0.9,
             },
             accent_brush,
         );
@@ -1684,14 +2136,12 @@ pub mod win {
         cy: f32,
         brush: &ID2D1SolidColorBrush,
     ) {
-        // Two stacked macOS-style toggle pill switches
-        let w = 13.0_f32;
-        let h_pill = 5.4_f32;
+        let w = 12.4_f32;
+        let h_pill = 5.0_f32;
         let r = h_pill * 0.5;
-        let top_y = cy - 6.0;
-        let bot_y = cy + 0.8;
+        let top_y = cy - 5.6;
+        let bot_y = cy + 0.6;
 
-        // Top switch (knob on right)
         rt.DrawRoundedRectangle(
             &D2D1_ROUNDED_RECT {
                 rect: D2D_RECT_F {
@@ -1704,7 +2154,7 @@ pub mod win {
                 radiusY: r,
             },
             brush,
-            1.2,
+            1.15,
             None,
         );
         rt.FillEllipse(
@@ -1713,13 +2163,12 @@ pub mod win {
                     x: cx + w * 0.5 - r,
                     y: top_y + r,
                 },
-                radiusX: 1.8,
-                radiusY: 1.8,
+                radiusX: 1.6,
+                radiusY: 1.6,
             },
             brush,
         );
 
-        // Bottom switch (knob on left)
         rt.DrawRoundedRectangle(
             &D2D1_ROUNDED_RECT {
                 rect: D2D_RECT_F {
@@ -1732,7 +2181,7 @@ pub mod win {
                 radiusY: r,
             },
             brush,
-            1.2,
+            1.15,
             None,
         );
         rt.FillEllipse(
@@ -1741,8 +2190,8 @@ pub mod win {
                     x: cx - w * 0.5 + r,
                     y: bot_y + r,
                 },
-                radiusX: 1.8,
-                radiusY: 1.8,
+                radiusX: 1.6,
+                radiusY: 1.6,
             },
             brush,
         );
@@ -1757,12 +2206,12 @@ pub mod win {
         rt.FillEllipse(
             &D2D1_ELLIPSE {
                 point: D2D_POINT_2F { x: cx, y: cy },
-                radiusX: 1.6,
-                radiusY: 1.6,
+                radiusX: 1.5,
+                radiusY: 1.5,
             },
             brush,
         );
-        for (i, r) in [4.5_f32, 7.8_f32].iter().enumerate() {
+        for (i, r) in [4.2_f32, 7.2_f32].iter().enumerate() {
             let y_top = cy - *r;
             let dx = *r * 0.78;
             let y_side = cy - *r * 0.55;
@@ -1773,7 +2222,7 @@ pub mod win {
                 },
                 D2D_POINT_2F { x: cx, y: y_top },
                 brush,
-                1.4 - (i as f32) * 0.1,
+                1.35 - (i as f32) * 0.1,
                 None,
             );
             rt.DrawLine(
@@ -1783,7 +2232,7 @@ pub mod win {
                     y: y_side,
                 },
                 brush,
-                1.4 - (i as f32) * 0.1,
+                1.35 - (i as f32) * 0.1,
                 None,
             );
         }

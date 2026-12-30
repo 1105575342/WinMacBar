@@ -1,6 +1,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod appbar;
+mod audio;
 mod autostart;
 mod clash;
 mod config;
@@ -27,6 +28,7 @@ fn main() {
 #[cfg(windows)]
 mod win_main {
     use crate::appbar::win::{AppBarEvent, AppBarGeometry, AppBarRegistration, WM_APPBAR_CALLBACK};
+    use crate::audio;
     use crate::autostart;
     use crate::clash::{spawn_clash_worker, ClashCommand, ClashController};
     use crate::config::{config_path, AppConfig, SpeedSource};
@@ -34,7 +36,7 @@ mod win_main {
     use crate::fullscreen::win::is_fullscreen_active;
     use crate::media::{spawn_media_worker, MediaCommand, MediaController};
     use crate::render::win::{BarRenderer, D2DContext, PopupAction, PopupRenderer};
-    use crate::state::{AppState, HoverZone};
+    use crate::state::{AppState, HoverZone, PopupKind};
     use crate::sysinfo::spawn_sysinfo_worker;
     use crate::tray::win::{
         show_context_menu, MenuArgs, TrayIcon, CMD_EXIT, CMD_OPEN_CONFIG, CMD_RELOAD_CONFIG,
@@ -58,9 +60,9 @@ mod win_main {
         GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        GetAsyncKeyState, SendInput, TrackMouseEvent, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT,
-        KEYEVENTF_KEYUP, TME_LEAVE, TRACKMOUSEEVENT, VIRTUAL_KEY, VK_A, VK_CONTROL, VK_LWIN,
-        VK_MENU, VK_N, VK_RWIN, VK_SHIFT,
+        GetAsyncKeyState, ReleaseCapture, SendInput, SetCapture, TrackMouseEvent, INPUT, INPUT_0,
+        INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, TME_LEAVE, TRACKMOUSEEVENT, VIRTUAL_KEY,
+        VK_CONTROL, VK_LWIN, VK_MENU, VK_N, VK_RWIN, VK_SHIFT,
     };
     use windows::Win32::UI::Shell::ShellExecuteW;
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -105,7 +107,9 @@ mod win_main {
         taskbar_created_msg: u32,
         geo: AppBarGeometry,
         popup_hover: Option<(f32, f32)>,
+        dragging_volume: Option<(f32, f32)>,
         fast_timer: bool,
+        render_tick: u32,
         tracking_bar_leave: bool,
         tracking_popup_leave: bool,
     }
@@ -114,8 +118,6 @@ mod win_main {
         static RUNTIME: RefCell<Option<UiRuntime>> = const { RefCell::new(None) };
     }
 
-    /// Runs a short closure with mutable access to `UiRuntime`, safely returning `None`
-    /// if a synchronous Win32 re-entrant callback occurs (S01).
     fn with_rt<R>(f: impl FnOnce(&mut UiRuntime) -> R) -> Option<R> {
         RUNTIME.with(|cell| {
             let mut opt = cell.try_borrow_mut().ok()?;
@@ -139,7 +141,6 @@ mod win_main {
 
     pub fn run() {
         unsafe {
-            // Per-session single-instance guard (L03)
             let mutex_name = to_wide("Local\\WinMacBarSingleInstanceMutex");
             let Ok(h_mutex) = CreateMutexW(None, true, PCWSTR(mutex_name.as_ptr())) else {
                 return;
@@ -158,7 +159,6 @@ mod win_main {
             spawn_sysinfo_worker(state.clone());
             let clash_ctrl = spawn_clash_worker(state.clone());
             let media_ctrl = spawn_media_worker(state.clone());
-            // Zero-CPU kernel event trigger for Windows System Proxy changes
             let st_proxy = state.clone();
             crate::sysproxy::watch_changes(move |enabled| {
                 st_proxy.write().clash.system_proxy_enabled = enabled;
@@ -206,7 +206,7 @@ mod win_main {
                 0,
                 0,
                 1920,
-                32,
+                26,
                 None,
                 None,
                 hinstance,
@@ -215,14 +215,14 @@ mod win_main {
                 return;
             };
 
-            let popup_title = to_wide("WinMacBar Clash Menu");
+            let popup_title = to_wide("WinMacBar Menu");
             let Ok(popup_hwnd) = CreateWindowExW(
                 WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
                 PCWSTR(popup_class.as_ptr()),
                 PCWSTR(popup_title.as_ptr()),
                 WS_POPUP,
                 0,
-                36,
+                30,
                 304,
                 360,
                 None,
@@ -234,8 +234,8 @@ mod win_main {
                 return;
             };
 
-            let acrylic_ok = apply_win11_acrylic(bar_hwnd, false);
-            let _ = apply_win11_acrylic(popup_hwnd, true);
+            let acrylic_ok = apply_win11_acrylic(bar_hwnd, false, cfg.bg_alpha);
+            let _ = apply_win11_acrylic(popup_hwnd, true, 185);
             state.write().acrylic_supported = acrylic_ok;
 
             let mut appbar = AppBarRegistration::new(bar_hwnd);
@@ -270,13 +270,14 @@ mod win_main {
                     taskbar_created_msg,
                     geo,
                     popup_hover: None,
+                    dragging_volume: None,
                     fast_timer: false,
+                    render_tick: 0,
                     tracking_bar_leave: false,
                     tracking_popup_leave: false,
                 });
             });
 
-            // Position and show OUTSIDE any RefCell borrow (S01)
             let _ = SetWindowPos(
                 bar_hwnd,
                 HWND_TOPMOST,
@@ -290,7 +291,6 @@ mod win_main {
             SetTimer(bar_hwnd, TIMER_RENDER, 1000, None);
             SetTimer(bar_hwnd, TIMER_FULLSCREEN, 500, None);
 
-            // Standard Win32 message loop checking > 0 (handles -1 error properly — M04)
             let mut msg = MSG::default();
             loop {
                 let ret = GetMessageW(&mut msg, None, 0, 0).0;
@@ -301,7 +301,6 @@ mod win_main {
                 DispatchMessageW(&msg);
             }
 
-            // Cleanly unregister AppBar & TrayIcon on normal exit (S05)
             RUNTIME.with(|cell| {
                 *cell.borrow_mut() = None;
             });
@@ -310,14 +309,11 @@ mod win_main {
         }
     }
 
-    // ----------------- Re-entrancy-safe UI Actions (ALL Win32 calls outside RefCell borrow — S01) -----------------
-
     fn sync_bar_visibility_and_position(renegotiate: bool, reset_appbar: bool) {
         let plan = with_rt(|rt| {
             let user_hidden = rt.state.read().user_hidden;
             if reset_appbar {
                 rt.appbar.reset_after_explorer_restart();
-                // Clear stale shell_fullscreen BEFORE computing should_show (P0-03)
                 rt.state.write().shell_fullscreen = false;
             }
             if user_hidden {
@@ -347,8 +343,7 @@ mod win_main {
 
         unsafe {
             if !should_show {
-                // Hide popup and drop bar Z-order to bottom + hide (M11)
-                let _ = with_rt(|rt| rt.state.write().clash_popup_open = false);
+                let _ = with_rt(|rt| rt.state.write().active_popup = PopupKind::None);
                 let _ = ShowWindow(popup_hwnd, SW_HIDE);
                 let _ = SetWindowPos(
                     bar_hwnd,
@@ -375,56 +370,81 @@ mod win_main {
         }
     }
 
-    fn toggle_clash_popup_safe() {
-        // Phase 1: short borrow to compute geometry & toggle state (S01, S03, M08)
+    /// Opens or toggles either the Clash popup OR the Top-Anchored macOS Control Center popup!
+    fn toggle_popup_safe(kind: PopupKind) {
+        if kind == PopupKind::ControlCenter {
+            let (vol, muted) = audio::win::get_volume_and_mute();
+            let _ = with_rt(|rt| {
+                let mut st = rt.state.write();
+                st.audio.volume = vol;
+                st.audio.muted = muted;
+            });
+        }
+
         let plan = with_rt(|rt| {
             let mut st = rt.state.write();
-            if !st.clash.connected {
-                st.clash_popup_open = false;
+            if st.active_popup == kind {
+                st.active_popup = PopupKind::None;
                 return (rt.bar_hwnd, rt.popup_hwnd, None, None);
             }
-            st.clash_popup_open = !st.clash_popup_open;
-            if !st.clash_popup_open {
-                return (rt.bar_hwnd, rt.popup_hwnd, None, None);
-            }
+            st.active_popup = kind;
             st.node_scroll_offset = 0;
 
             let dpi = rt.geo.dpi.max(96);
             let scale = dpi as f32 / 96.0;
             let margin = (8.0 * scale).round() as i32;
+            let y = rt.geo.y + rt.geo.h + (4.0 * scale).round() as i32;
+            let avail_h_phys = (rt.geo.work_bottom - y - margin).max(160);
 
-            // Clamp width safely so clamp(min_x, max_x) can NEVER panic (S03)
-            let desired_w = (304.0 * scale).round() as i32;
+            let (logical_w, logical_h, anchor_right_dip) = match kind {
+                PopupKind::ControlCenter => {
+                    let right = if st.hit_zones.control_center.right > 0.0 {
+                        st.hit_zones.control_center.right
+                    } else {
+                        st.hit_zones.clock.left
+                    };
+                    (296, 198, right)
+                }
+                PopupKind::Clash => {
+                    if !st.clash.connected {
+                        (284, 128, st.hit_zones.clash.right)
+                    } else {
+                        let avail_h_dip = (avail_h_phys as f32 / scale).floor() as i32;
+                        let max_rows_fit = ((avail_h_dip - 262) / 26).clamp(1, 8) as usize;
+                        st.popup_max_rows = max_rows_fit;
+                        let node_rows = st.clash.nodes.len().clamp(1, max_rows_fit) as i32;
+                        (304, 256 + node_rows * 26, st.hit_zones.clash.right)
+                    }
+                }
+                PopupKind::None => return (rt.bar_hwnd, rt.popup_hwnd, None, None),
+            };
+
+            let desired_w = ((logical_w as f32) * scale).round() as i32;
             let max_w = (rt.geo.w - margin * 2).max(160);
             let phys_w = desired_w.min(max_w);
+            let phys_h = ((logical_h as f32) * scale)
+                .round()
+                .min(avail_h_phys as f32) as i32;
 
-            // Dynamically fit visible node rows inside screen work area height (M08)
-            let y = rt.geo.y + rt.geo.h + (4.0 * scale).round() as i32;
-            let avail_h_phys = (rt.geo.work_bottom - y - margin).max(180);
-            let avail_h_dip = (avail_h_phys as f32 / scale).floor() as i32;
-            let max_rows_fit = ((avail_h_dip - 260) / 27).clamp(1, 8) as usize;
-            st.popup_max_rows = max_rows_fit;
-
-            let node_rows = st.clash.nodes.len().clamp(1, max_rows_fit) as i32;
-            let logical_h = 258 + node_rows * 27;
-            let phys_h = ((logical_h as f32) * scale).round().min(avail_h_phys as f32) as i32;
-
-            let clash_right = st.hit_zones.clash.right;
-            let anchor_x = rt.geo.x + ((clash_right * scale).round() as i32) - phys_w;
+            let anchor_x = rt.geo.x + ((anchor_right_dip * scale).round() as i32) - phys_w;
             let min_x = rt.geo.x + margin;
             let max_x = (rt.geo.x + rt.geo.w - phys_w - margin).max(min_x);
             let x = anchor_x.clamp(min_x, max_x);
 
             rt.popup_renderer.resize(phys_w as u32, phys_h as u32, dpi);
+            let clash_opt = if kind == PopupKind::Clash {
+                Some(rt.clash_ctrl.clone())
+            } else {
+                None
+            };
             (
                 rt.bar_hwnd,
                 rt.popup_hwnd,
                 Some((x, y, phys_w, phys_h)),
-                Some(rt.clash_ctrl.clone()),
+                clash_opt,
             )
         });
 
-        // Phase 2: Win32 window ops OUTSIDE RefCell borrow!
         let Some((bar_hwnd, popup_hwnd, open_rect, clash_ctrl)) = plan else {
             return;
         };
@@ -451,14 +471,15 @@ mod win_main {
         }
     }
 
-    fn hide_clash_popup_safe() {
+    fn hide_popup_safe() {
         let info = with_rt(|rt| {
-            let was_open = rt.state.read().clash_popup_open;
-            rt.state.write().clash_popup_open = false;
-            (rt.bar_hwnd, rt.popup_hwnd, was_open, rt.clash_ctrl.clone())
+            let was_clash = rt.state.read().active_popup == PopupKind::Clash;
+            rt.state.write().active_popup = PopupKind::None;
+            rt.dragging_volume = None;
+            (rt.bar_hwnd, rt.popup_hwnd, was_clash, rt.clash_ctrl.clone())
         });
-        if let Some((bar_hwnd, popup_hwnd, was_open, clash_ctrl)) = info {
-            if was_open {
+        if let Some((bar_hwnd, popup_hwnd, was_clash, clash_ctrl)) = info {
+            if was_clash {
                 let enabled = crate::sysproxy::is_enabled();
                 let _ = with_rt(|rt| rt.state.write().clash.system_proxy_enabled = enabled);
                 clash_ctrl.send(ClashCommand::RefreshNow);
@@ -473,7 +494,6 @@ mod win_main {
     }
 
     fn show_and_handle_context_menu_safe(at_pos: Option<(i32, i32)>, align_top: bool) {
-        // Phase 1: extract menu args in a short borrow
         let info = with_rt(|rt| {
             let st = rt.state.read();
             (
@@ -492,13 +512,11 @@ mod win_main {
             return;
         };
 
-        // Phase 2: TrackPopupMenu runs completely OUTSIDE any RefCell borrow (S01!)
         let cmd = show_context_menu(hwnd, &args);
         if cmd == 0 {
             return;
         }
 
-        // Phase 3: dispatch command cleanly
         match cmd {
             CMD_TOGGLE_AUTOSTART => {
                 let next = with_rt(|rt| !rt.state.read().auto_start_enabled).unwrap_or(false);
@@ -532,32 +550,22 @@ mod win_main {
                 });
             }
             CMD_OPEN_CONFIG => {
-                // Only create file if missing — NEVER overwrite existing user config (S04)
                 let _ = with_rt(|rt| rt.state.read().config.ensure_file_exists());
                 let p = config_path();
-                let verb = to_wide("open");
-                let file = to_wide(&p.to_string_lossy());
-                unsafe {
-                    ShellExecuteW(
-                        None,
-                        PCWSTR(verb.as_ptr()),
-                        PCWSTR(file.as_ptr()),
-                        PCWSTR::null(),
-                        PCWSTR::null(),
-                        SW_SHOWNORMAL,
-                    );
-                }
+                open_uri_or_path(&p.to_string_lossy());
             }
             CMD_RELOAD_CONFIG => {
-                // Keep previous valid config if JSON has syntax errors (S04)
                 if let Some(new_cfg) = AppConfig::try_reload() {
-                    let clash_ctrl = with_rt(|rt| {
+                    let info = with_rt(|rt| {
                         let mut st = rt.state.write();
+                        let alpha = new_cfg.bg_alpha;
                         st.config = new_cfg;
                         st.config_generation = st.config_generation.wrapping_add(1);
-                        rt.clash_ctrl.clone()
+                        (rt.bar_hwnd, alpha, rt.clash_ctrl.clone())
                     });
-                    if let Some(ctrl) = clash_ctrl {
+                    if let Some((bar_hwnd, alpha, ctrl)) = info {
+                        let ok = apply_win11_acrylic(bar_hwnd, false, alpha);
+                        let _ = with_rt(|rt| rt.state.write().acrylic_supported = ok);
                         ctrl.send(ClashCommand::RefreshNow);
                     }
                     sync_bar_visibility_and_position(true, false);
@@ -570,14 +578,14 @@ mod win_main {
         }
     }
 
-    fn open_win11_network_flyout() {
+    fn open_uri_or_path(target: &str) {
         let verb = to_wide("open");
-        let uri = to_wide("ms-availablenetworks:");
+        let file = to_wide(target);
         unsafe {
             ShellExecuteW(
                 None,
                 PCWSTR(verb.as_ptr()),
-                PCWSTR(uri.as_ptr()),
+                PCWSTR(file.as_ptr()),
                 PCWSTR::null(),
                 PCWSTR::null(),
                 SW_SHOWNORMAL,
@@ -587,7 +595,6 @@ mod win_main {
 
     fn send_win_chord(vk: VIRTUAL_KEY) {
         unsafe {
-            // Skip synthetic chord if user is physically holding any modifier key (P1-04)
             let modifiers = [VK_LWIN, VK_RWIN, VK_CONTROL, VK_SHIFT, VK_MENU];
             for m in modifiers {
                 if (GetAsyncKeyState(m.0 as i32) as u16 & 0x8000) != 0 {
@@ -617,7 +624,6 @@ mod win_main {
             ];
             let sz = std::mem::size_of::<INPUT>() as i32;
             let sent = SendInput(&inputs, sz);
-            // Compensate key-up if partial injection occurred so Win key never sticks (P1-04)
             if sent > 0 && sent < 4 {
                 let mut fix = Vec::new();
                 if sent >= 2 && sent < 3 {
@@ -629,16 +635,6 @@ mod win_main {
         }
     }
 
-    fn open_win11_control_center() {
-        // Trigger native Windows 11 Quick Settings / Control Center via Win+A
-        send_win_chord(VK_A);
-    }
-
-    fn open_win11_calendar_flyout() {
-        // Trigger native Windows 11 Notification Center & Calendar via Win+N
-        send_win_chord(VK_N);
-    }
-
     fn launch_clash_verge() {
         let candidates = [
             std::env::var("LOCALAPPDATA")
@@ -648,18 +644,7 @@ mod win_main {
         ];
         for cand in candidates.into_iter().flatten() {
             if std::path::Path::new(&cand).exists() {
-                let verb = to_wide("open");
-                let file = to_wide(&cand);
-                unsafe {
-                    ShellExecuteW(
-                        None,
-                        PCWSTR(verb.as_ptr()),
-                        PCWSTR(file.as_ptr()),
-                        PCWSTR::null(),
-                        PCWSTR::null(),
-                        SW_SHOWNORMAL,
-                    );
-                }
+                open_uri_or_path(&cand);
                 return;
             }
         }
@@ -728,6 +713,7 @@ mod win_main {
             WM_TIMER => {
                 if wparam.0 == TIMER_RENDER {
                     let info = with_rt(|rt| {
+                        rt.render_tick = rt.render_tick.wrapping_add(1);
                         let st = rt.state.read();
                         let need_fast = !st.bar_currently_hidden
                             && st.media.visible
@@ -737,37 +723,27 @@ mod win_main {
                         if timer_changed {
                             rt.fast_timer = need_fast;
                         }
+                        // Repaint open popup every ~500ms even while lyrics run at 15 FPS!
+                        let repaint_popup = st.active_popup != PopupKind::None
+                            && (!need_fast || rt.render_tick % 8 == 0);
                         (
                             timer_changed,
                             need_fast,
                             !st.bar_currently_hidden,
-                            st.clash.connected,
-                            st.clash_popup_open,
+                            repaint_popup,
                             rt.popup_hwnd,
                         )
                     });
-                    if let Some((
-                        timer_changed,
-                        need_fast,
-                        visible,
-                        clash_conn,
-                        popup_open,
-                        popup_hwnd,
-                    )) = info
+                    if let Some((timer_changed, need_fast, visible, repaint_popup, popup_hwnd)) =
+                        info
                     {
                         if timer_changed {
                             let _ = KillTimer(hwnd, TIMER_RENDER);
-                            // 65ms (~15 FPS) only while QQ Music lyrics are actively playing; 1000ms (1 FPS) otherwise (Top 1)
                             SetTimer(hwnd, TIMER_RENDER, if need_fast { 65 } else { 1000 }, None);
-                        }
-                        // Auto-close orphaned popup if Clash disconnected (M25)
-                        if !clash_conn && IsWindowVisible(popup_hwnd).as_bool() {
-                            hide_clash_popup_safe();
                         }
                         if visible {
                             let _ = InvalidateRect(hwnd, None, false);
-                            // Only repaint popup on slow cadence (never at 15 FPS just because lyrics are playing — Top 1)
-                            if popup_open && clash_conn && !need_fast {
+                            if repaint_popup {
                                 let _ = InvalidateRect(popup_hwnd, None, false);
                             }
                         }
@@ -789,7 +765,6 @@ mod win_main {
                                 let prev_poll = st.poll_fullscreen;
                                 let prev_shell = st.shell_fullscreen;
                                 st.poll_fullscreen = fs;
-                                // Self-heal stale shell_fullscreen if polling confirms primary monitor is NOT fullscreen (P0-03)
                                 if !fs && prev_shell {
                                     st.shell_fullscreen = false;
                                 }
@@ -892,7 +867,12 @@ mod win_main {
 
                 if let Some((zones, menu_pos, media_ctrl)) = hit {
                     if zones.clash.contains(lx, ly) {
-                        toggle_clash_popup_safe();
+                        toggle_popup_safe(PopupKind::Clash);
+                    } else if zones.wifi.contains(lx, ly) || zones.control_center.contains(lx, ly) {
+                        toggle_popup_safe(PopupKind::ControlCenter);
+                    } else if zones.clock.contains(lx, ly) {
+                        hide_popup_safe();
+                        send_win_chord(VK_N);
                     } else if zones.media_prev.contains(lx, ly) {
                         media_ctrl.send(MediaCommand::PrevTrack);
                     } else if zones.media_next.contains(lx, ly) {
@@ -900,21 +880,12 @@ mod win_main {
                     } else if zones.media_play_pause.contains(lx, ly) {
                         media_ctrl.send(MediaCommand::TogglePlayPause);
                     } else if zones.lyrics.contains(lx, ly) {
-                        // In hover control mode, ignore clicks on gaps between buttons to avoid mis-clicks (P1-05)
-                    } else if zones.wifi.contains(lx, ly) {
-                        hide_clash_popup_safe();
-                        open_win11_network_flyout();
-                    } else if zones.control_center.contains(lx, ly) {
-                        hide_clash_popup_safe();
-                        open_win11_control_center();
-                    } else if zones.clock.contains(lx, ly) {
-                        hide_clash_popup_safe();
-                        open_win11_calendar_flyout();
+                        // Ignore clicks on gaps between hover buttons
                     } else if zones.logo.contains(lx, ly) {
-                        hide_clash_popup_safe();
+                        hide_popup_safe();
                         show_and_handle_context_menu_safe(Some(menu_pos), true);
                     } else {
-                        hide_clash_popup_safe();
+                        hide_popup_safe();
                     }
                 }
                 LRESULT(0)
@@ -947,12 +918,7 @@ mod win_main {
                 }
                 LRESULT(0)
             }
-            // Graceful shutdown handler (called by installer/uninstaller WM_CLOSE — S05)
-            WM_CLOSE => {
-                PostQuitMessage(0);
-                LRESULT(0)
-            }
-            WM_DESTROY => {
+            WM_CLOSE | WM_DESTROY => {
                 PostQuitMessage(0);
                 LRESULT(0)
             }
@@ -960,7 +926,7 @@ mod win_main {
         }
     }
 
-    // ----------------- Clash Popup Window Procedure -----------------
+    // ----------------- Unified Top-Anchored Popup Window Procedure -----------------
 
     unsafe extern "system" fn popup_wnd_proc(
         hwnd: HWND,
@@ -988,38 +954,49 @@ mod win_main {
                 LRESULT(0)
             }
             WM_DPICHANGED => {
-                // Close cleanly on DPI switch; next click recalculates exact geometry (M07)
-                hide_clash_popup_safe();
+                hide_popup_safe();
                 LRESULT(0)
             }
-            // Alt+F4 or Esc hides popup instead of destroying its HWND (M05)
             WM_CLOSE => {
-                hide_clash_popup_safe();
+                hide_popup_safe();
                 LRESULT(0)
             }
             WM_KEYDOWN => {
                 if wparam.0 == VK_ESCAPE {
-                    hide_clash_popup_safe();
+                    hide_popup_safe();
                     return LRESULT(0);
                 }
                 DefWindowProcW(hwnd, msg, wparam, lparam)
             }
             WM_ACTIVATE => {
                 if (wparam.0 & 0xFFFF) == 0 {
-                    hide_clash_popup_safe();
+                    hide_popup_safe();
                 }
                 LRESULT(0)
             }
             WM_MOUSEMOVE => {
                 let (px, py) = get_xy(lparam);
                 let dpi = GetDpiForWindow(hwnd).max(96) as f32;
-                let need_track = with_rt(|rt| {
+                let lx = px as f32 * 96.0 / dpi;
+                let ly = py as f32 * 96.0 / dpi;
+
+                let (need_track, drag_vol) = with_rt(|rt| {
                     let nt = !rt.tracking_popup_leave;
                     rt.tracking_popup_leave = true;
-                    rt.popup_hover = Some((px as f32 * 96.0 / dpi, py as f32 * 96.0 / dpi));
-                    nt
+                    rt.popup_hover = Some((lx, ly));
+                    let dv = rt.dragging_volume.map(|(l, r)| {
+                        let ratio = ((lx - l) / (r - l).max(1.0)).clamp(0.0, 1.0);
+                        rt.state.write().audio.volume = ratio;
+                        rt.state.write().audio.muted = false;
+                        ratio
+                    });
+                    (nt, dv)
                 })
-                .unwrap_or(false);
+                .unwrap_or((false, None));
+
+                if let Some(ratio) = drag_vol {
+                    audio::win::set_volume(ratio);
+                }
                 if need_track {
                     let mut tme = TRACKMOUSEEVENT {
                         cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
@@ -1030,6 +1007,13 @@ mod win_main {
                     let _ = TrackMouseEvent(&mut tme);
                 }
                 let _ = InvalidateRect(hwnd, None, false);
+                LRESULT(0)
+            }
+            WM_LBUTTONUP => {
+                let was_drag = with_rt(|rt| rt.dragging_volume.take().is_some()).unwrap_or(false);
+                if was_drag {
+                    let _ = ReleaseCapture();
+                }
                 LRESULT(0)
             }
             WM_MOUSELEAVE => {
@@ -1044,12 +1028,14 @@ mod win_main {
                 let delta = ((wparam.0 >> 16) & 0xFFFF) as i16;
                 let _ = with_rt(|rt| {
                     let mut st = rt.state.write();
-                    let max_rows = st.popup_max_rows.max(1);
-                    let max_off = st.clash.nodes.len().saturating_sub(max_rows);
-                    if delta < 0 {
-                        st.node_scroll_offset = (st.node_scroll_offset + 2).min(max_off);
-                    } else {
-                        st.node_scroll_offset = st.node_scroll_offset.saturating_sub(2);
+                    if st.active_popup == PopupKind::Clash {
+                        let max_rows = st.popup_max_rows.max(1);
+                        let max_off = st.clash.nodes.len().saturating_sub(max_rows);
+                        if delta < 0 {
+                            st.node_scroll_offset = (st.node_scroll_offset + 2).min(max_off);
+                        } else {
+                            st.node_scroll_offset = st.node_scroll_offset.saturating_sub(2);
+                        }
                     }
                 });
                 let _ = InvalidateRect(hwnd, None, false);
@@ -1074,27 +1060,36 @@ mod win_main {
                 if let Some((Some(action), bar_hwnd, clash_ctrl)) = clicked {
                     match action {
                         PopupAction::OpenClashVerge => {
-                            hide_clash_popup_safe();
+                            hide_popup_safe();
                             launch_clash_verge();
                         }
                         PopupAction::ToggleSystemProxy => {
-                            let target = with_rt(|rt| {
-                                let mut st = rt.state.write();
-                                let next = !st.clash.system_proxy_enabled;
-                                st.clash.system_proxy_enabled = next;
-                                next
-                            });
+                            let target = with_rt(|rt| !rt.state.read().clash.system_proxy_enabled);
                             if let Some(next) = target {
+                                let _ = with_rt(|rt| {
+                                    rt.state.write().clash.status_hint = "切换中...".to_string();
+                                });
                                 clash_ctrl.send(ClashCommand::SetSystemProxy(next));
                             }
                         }
+                        PopupAction::ToggleTun => {
+                            let _ = with_rt(|rt| {
+                                rt.state.write().clash.status_hint = "切换 TUN...".to_string();
+                            });
+                            clash_ctrl.send(ClashCommand::ToggleTun);
+                        }
+                        PopupAction::CycleGroup => {
+                            clash_ctrl.send(ClashCommand::CycleGroup);
+                        }
                         PopupAction::SwitchMode(mode) => {
-                            let _ = with_rt(|rt| rt.state.write().clash.mode = mode.clone());
+                            let _ = with_rt(|rt| {
+                                rt.state.write().clash.status_hint = "切换模式...".to_string();
+                            });
                             clash_ctrl.send(ClashCommand::SwitchMode(mode));
                         }
                         PopupAction::SwitchNode { group, node } => {
                             let _ = with_rt(|rt| {
-                                rt.state.write().clash.current_node = node.clone();
+                                rt.state.write().clash.status_hint = "切换节点...".to_string();
                             });
                             clash_ctrl.send(ClashCommand::SwitchNode { group, node });
                         }
@@ -1112,7 +1107,30 @@ mod win_main {
                             });
                         }
                         PopupAction::Refresh => {
+                            let _ = with_rt(|rt| {
+                                rt.state.write().clash.status_hint = "探测中...".to_string();
+                            });
                             clash_ctrl.send(ClashCommand::RefreshNow);
+                        }
+                        PopupAction::ToggleMute => {
+                            if let Some(muted) = audio::win::toggle_mute() {
+                                let _ = with_rt(|rt| rt.state.write().audio.muted = muted);
+                            }
+                        }
+                        PopupAction::SetVolumeSlider { left, right } => {
+                            let ratio = ((lx - left) / (right - left).max(1.0)).clamp(0.0, 1.0);
+                            audio::win::set_volume(ratio);
+                            let _ = with_rt(|rt| {
+                                rt.dragging_volume = Some((left, right));
+                                let mut st = rt.state.write();
+                                st.audio.volume = ratio;
+                                st.audio.muted = false;
+                            });
+                            let _ = SetCapture(hwnd);
+                        }
+                        PopupAction::OpenSettingsUri(uri) => {
+                            hide_popup_safe();
+                            open_uri_or_path(&uri);
                         }
                     }
                     let _ = InvalidateRect(hwnd, None, false);

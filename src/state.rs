@@ -17,6 +17,21 @@ pub struct SystemMetrics {
 }
 
 #[derive(Debug, Clone)]
+pub struct AudioState {
+    pub volume: f32, // 0.0..=1.0
+    pub muted: bool,
+}
+
+impl Default for AudioState {
+    fn default() -> Self {
+        Self {
+            volume: 0.5,
+            muted: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
 pub struct ClashNode {
     pub name: String,
     pub delay_ms: Option<u32>,
@@ -29,7 +44,10 @@ pub struct ClashState {
     pub mode: String, // "rule", "global", "direct"
     pub mixed_port: u16,
     pub system_proxy_enabled: bool,
+    pub tun_enabled: bool,
+    pub proxy_guard_enabled: bool,
     pub active_group: String,
+    pub available_groups: Vec<String>,
     pub current_node: String,
     pub nodes: Vec<ClashNode>,
     pub proxy_up_bps: u64,
@@ -40,9 +58,9 @@ pub struct ClashState {
 }
 
 impl ClashState {
-    /// True when Clash is actively routing proxy traffic (System Proxy ON and not Direct mode).
+    /// True when Clash is connected AND routing traffic (either System Proxy ON or TUN ON, and not Direct mode).
     pub fn is_proxy_active(&self) -> bool {
-        self.connected && self.system_proxy_enabled && self.mode != "direct"
+        self.connected && (self.system_proxy_enabled || self.tun_enabled) && self.mode != "direct"
     }
 }
 
@@ -98,7 +116,6 @@ impl MediaState {
         }
     }
 
-    /// Compute interpolated playback position in ms, plus active lyric text and karaoke progress (0.0..=1.0).
     pub fn current_lyric(&self, offset_ms: i64) -> (String, f32) {
         if !self.visible {
             return (String::new(), 0.0);
@@ -119,7 +136,6 @@ impl MediaState {
             return (fallback, 0.0);
         }
 
-        // Binary search O(log N) for the active lyric line (Top 6)
         let next_idx = self.lyrics.partition_point(|l| l.time_ms <= pos_ms);
         let idx = next_idx.checked_sub(1);
 
@@ -170,6 +186,14 @@ pub enum HoverZone {
     Clock,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PopupKind {
+    #[default]
+    None,
+    Clash,
+    ControlCenter,
+}
+
 #[derive(Debug, Clone, Copy, Default)]
 pub struct RectF {
     pub left: f32,
@@ -204,6 +228,7 @@ pub struct AppState {
     pub config: AppConfig,
     pub config_generation: u64,
     pub system: SystemMetrics,
+    pub audio: AudioState,
     pub clash: ClashState,
     pub media: MediaState,
     pub hover: HoverZone,
@@ -212,7 +237,7 @@ pub struct AppState {
     pub poll_fullscreen: bool,
     pub bar_currently_hidden: bool,
     pub user_hidden: bool,
-    pub clash_popup_open: bool,
+    pub active_popup: PopupKind,
     pub popup_max_rows: usize,
     pub node_scroll_offset: usize,
     pub auto_start_enabled: bool,
@@ -225,6 +250,7 @@ impl AppState {
             config,
             config_generation: 1,
             system: SystemMetrics::default(),
+            audio: AudioState::default(),
             clash: ClashState::default(),
             media: MediaState::default(),
             hover: HoverZone::None,
@@ -233,7 +259,7 @@ impl AppState {
             poll_fullscreen: false,
             bar_currently_hidden: false,
             user_hidden: false,
-            clash_popup_open: false,
+            active_popup: PopupKind::None,
             popup_max_rows: 8,
             node_scroll_offset: 0,
             auto_start_enabled,

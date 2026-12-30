@@ -1,4 +1,4 @@
-use crate::state::{AppState, ClashNode};
+use crate::state::{AppState, ClashNode, PopupKind};
 use crate::sysproxy;
 use parking_lot::RwLock;
 use serde_json::Value;
@@ -16,7 +16,9 @@ pub enum ClashCommand {
     RefreshNow,
     SwitchMode(String),
     SwitchNode { group: String, node: String },
+    CycleGroup,
     SetSystemProxy(bool),
+    ToggleTun,
     TestAllDelays,
 }
 
@@ -61,6 +63,72 @@ pub fn spawn_clash_worker(state: Arc<RwLock<AppState>>) -> ClashController {
     ClashController { tx }
 }
 
+/// Scans Windows `\\.\pipe\verge-mihomo*` dynamically so Clash Verge Rev v2.6+ sidecar pipes
+/// (`\\.\pipe\verge-mihomo-sidecar-release-...`) are discovered automatically!
+#[cfg(windows)]
+fn scan_verge_named_pipes() -> Vec<String> {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::PCWSTR;
+    use windows::Win32::Storage::FileSystem::{
+        FindClose, FindFirstFileW, FindNextFileW, WIN32_FIND_DATAW,
+    };
+
+    let mut found = Vec::new();
+    let pattern: Vec<u16> = OsStr::new(r"\\.\pipe\verge-mihomo*")
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    unsafe {
+        let mut data = WIN32_FIND_DATAW::default();
+        if let Ok(handle) = FindFirstFileW(PCWSTR(pattern.as_ptr()), &mut data) {
+            loop {
+                let len = data
+                    .cFileName
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(data.cFileName.len());
+                let name = String::from_utf16_lossy(&data.cFileName[..len]);
+                if !name.is_empty() {
+                    found.push(format!(r"\\.\pipe\{}", name));
+                }
+                if FindNextFileW(handle, &mut data).is_err() {
+                    break;
+                }
+            }
+            let _ = FindClose(handle);
+        }
+    }
+    found
+}
+
+#[cfg(not(windows))]
+fn scan_verge_named_pipes() -> Vec<String> {
+    Vec::new()
+}
+
+fn read_verge_proxy_guard() -> bool {
+    if let Ok(appdata) = std::env::var("APPDATA") {
+        let base = PathBuf::from(appdata);
+        for dir in [
+            base.join("io.github.clash-verge-rev.clash-verge-rev"),
+            base.join("clash-verge"),
+        ] {
+            if let Ok(raw) = fs::read_to_string(dir.join("verge.yaml")) {
+                if let Ok(yaml) = serde_yaml::from_str::<serde_yaml::Value>(&raw) {
+                    if let Some(b) = yaml
+                        .get("enable_system_proxy_guard")
+                        .and_then(|v| v.as_bool())
+                    {
+                        return b;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
 fn discover_endpoints(cfg_url: &str, cfg_secret: &str) -> Vec<ClashEndpoint> {
     let mut list: Vec<ClashEndpoint> = Vec::new();
     let mut push_unique = |ep: ClashEndpoint| {
@@ -87,7 +155,12 @@ fn discover_endpoints(cfg_url: &str, cfg_secret: &str) -> Vec<ClashEndpoint> {
         }
     }
 
-    // 2. Discover from Clash Verge Rev & Clash Verge config directories (S02, M18)
+    // 2. Live Windows Named Pipe scan for Clash Verge Rev v2.6+ (`\\.\pipe\verge-mihomo*`)
+    for pipe in scan_verge_named_pipes() {
+        push_unique(ClashEndpoint::NamedPipe { path: pipe });
+    }
+
+    // 3. Clash Verge Rev & Clash Verge YAML configs under %APPDATA%
     if let Ok(appdata) = std::env::var("APPDATA") {
         let base = PathBuf::from(appdata);
         let dirs = [
@@ -96,12 +169,10 @@ fn discover_endpoints(cfg_url: &str, cfg_secret: &str) -> Vec<ClashEndpoint> {
             base.join("clash"),
         ];
         for d in dirs {
-            // Runtime generated config `clash-verge.yaml` is highest priority
             for fname in ["clash-verge.yaml", "config.yaml", "verge.yaml"] {
                 let p = d.join(fname);
                 if let Ok(content) = fs::read_to_string(&p) {
                     if let Ok(yaml) = serde_yaml::from_str::<serde_yaml::Value>(&content) {
-                        // Named Pipe first (Clash Verge Rev v2.x default!)
                         if let Some(pipe) = yaml
                             .get("external-controller-pipe")
                             .and_then(|v| v.as_str())
@@ -114,7 +185,6 @@ fn discover_endpoints(cfg_url: &str, cfg_secret: &str) -> Vec<ClashEndpoint> {
                             }
                         }
 
-                        // HTTP controller if enabled & non-empty
                         let ctrl = yaml
                             .get("external-controller")
                             .or_else(|| yaml.get("clash_core_external_controller"))
@@ -134,12 +204,12 @@ fn discover_endpoints(cfg_url: &str, cfg_secret: &str) -> Vec<ClashEndpoint> {
         }
     }
 
-    // 3. Well-known Clash Verge Rev Named Pipe default (S02)
+    // 4. Legacy Named Pipe fallback
     push_unique(ClashEndpoint::NamedPipe {
         path: r"\\.\pipe\verge-mihomo".to_string(),
     });
 
-    // 4. Local HTTP defaults WITHOUT leaking user's custom secret (M19)
+    // 5. Local HTTP defaults WITHOUT leaking user's custom secret
     for default_url in ["http://127.0.0.1:9097", "http://127.0.0.1:9090"] {
         push_unique(ClashEndpoint::Http {
             url: default_url.to_string(),
@@ -183,7 +253,6 @@ fn agent_fast() -> ureq::Agent {
         .build()
 }
 
-/// Unified HTTP request over either HTTP/TCP (`ureq`) or Windows Named Pipe (`\\.\pipe\...`).
 fn request_json(
     agent: &ureq::Agent,
     ep: &ClashEndpoint,
@@ -220,7 +289,6 @@ fn request_json(
     }
 }
 
-/// Non-blocking Windows Named Pipe readiness check with configurable poll step (Top 2).
 #[cfg(windows)]
 fn pipe_wait_readable(file: &std::fs::File, deadline: Instant, step: Duration) -> Result<usize, ()> {
     use std::os::windows::io::AsRawHandle;
@@ -245,11 +313,14 @@ fn pipe_wait_readable(file: &std::fs::File, deadline: Instant, step: Duration) -
 }
 
 #[cfg(not(windows))]
-fn pipe_wait_readable(_file: &std::fs::File, _deadline: Instant, _step: Duration) -> Result<usize, ()> {
+fn pipe_wait_readable(
+    _file: &std::fs::File,
+    _deadline: Instant,
+    _step: Duration,
+) -> Result<usize, ()> {
     Err(())
 }
 
-/// Lightweight HTTP/1.1 client over Windows Named Pipe with 3s timeout & 2MB cap (S02, P0-01).
 fn pipe_http_json(
     pipe_path: &str,
     method: &str,
@@ -290,7 +361,15 @@ fn pipe_http_json(
                 let to_read = avail.min(buf.len()).min(MAX_RESP_BYTES - raw.len());
                 match file.read(&mut buf[..to_read]) {
                     Ok(0) | Err(_) => break,
-                    Ok(n) => raw.extend_from_slice(&buf[..n]),
+                    Ok(n) => {
+                        raw.extend_from_slice(&buf[..n]);
+                        // Fast exit for 204 No Content responses (PUT /proxies, PATCH /configs)
+                        if raw.starts_with(b"HTTP/1.1 204")
+                            && raw.windows(4).any(|w| w == b"\r\n\r\n")
+                        {
+                            break;
+                        }
+                    }
                 }
             }
             Err(_) => break,
@@ -349,7 +428,6 @@ fn decode_chunked(mut data: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Validates that the endpoint is genuinely a Mihomo / Clash controller (M19).
 fn check_mihomo_alive(agent: &ureq::Agent, ep: &ClashEndpoint) -> bool {
     if let Some((status, Some(val))) = request_json(agent, ep, "GET", "/version", None) {
         return (200..300).contains(&status) && val.get("version").and_then(|v| v.as_str()).is_some();
@@ -375,18 +453,24 @@ fn meta_loop(
     let mut active_endpoint: Option<ClashEndpoint> = None;
     let mut last_cfg_gen: u64 = 0;
     let mut ep_gen: u64 = 0;
+    let mut first_run = true;
 
     loop {
-        // Adaptive poll: 2s only while Clash popup is open; 15s ultra-low-overhead heartbeat when closed!
-        let poll_interval = if state.read().clash_popup_open {
-            Duration::from_secs(2)
+        // Discover immediately on startup without waiting 15 seconds!
+        let pending_cmd = if first_run {
+            first_run = false;
+            None
         } else {
-            Duration::from_secs(15)
-        };
-        let pending_cmd = match rx.recv_timeout(poll_interval) {
-            Ok(cmd) => Some(cmd),
-            Err(mpsc::RecvTimeoutError::Timeout) => None,
-            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            let poll_interval = if state.read().active_popup == PopupKind::Clash {
+                Duration::from_secs(2)
+            } else {
+                Duration::from_secs(15)
+            };
+            match rx.recv_timeout(poll_interval) {
+                Ok(cmd) => Some(cmd),
+                Err(mpsc::RecvTimeoutError::Timeout) => None,
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
         };
 
         let (cfg_gen, cfg_url, cfg_secret, pref_group) = {
@@ -399,17 +483,12 @@ fn meta_loop(
             )
         };
 
-        // Config reloaded -> force endpoint rediscovery (M20)
         if cfg_gen != last_cfg_gen {
             last_cfg_gen = cfg_gen;
             active_endpoint = None;
         }
 
-        // Execute user command first if endpoint is active
-        if let (Some(cmd), Some(ep)) = (pending_cmd, active_endpoint.as_ref()) {
-            handle_command(&agent, ep, &state, cmd);
-        }
-
+        // Resolve live endpoint FIRST so user commands are NEVER dropped!
         let endpoint = if let Some(ep) = active_endpoint.clone() {
             if check_mihomo_alive(&agent, &ep) {
                 Some(ep)
@@ -421,39 +500,58 @@ fn meta_loop(
             find_alive(&agent, &cfg_url, &cfg_secret)
         };
 
+        let guard_on = read_verge_proxy_guard();
+
         if let Some(ep) = endpoint {
             if active_endpoint.as_ref() != Some(&ep) {
                 ep_gen += 1;
                 active_endpoint = Some(ep.clone());
                 *active_ep_shared.write() = Some((ep_gen, ep.clone()));
             }
-            poll_clash_state(&agent, &ep, &pref_group, &state);
+            let verify_cmd = pending_cmd.clone();
+            if let Some(cmd) = pending_cmd {
+                handle_command(&agent, &ep, &state, cmd, guard_on);
+            }
+            // Independent verified GET readback + target comparison!
+            poll_clash_state(&agent, &ep, &pref_group, guard_on, &state);
+            if let Some(cmd) = verify_cmd {
+                verify_command_readback(&state, cmd);
+            }
         } else {
             if active_endpoint.is_some() {
                 active_endpoint = None;
                 *active_ep_shared.write() = None;
             }
             let mut st = state.write();
-            if st.clash.connected {
-                st.clash.connected = false;
-                st.clash.proxy_up_bps = 0;
-                st.clash.proxy_down_bps = 0;
-                st.clash.last_traffic_update = None;
+            st.clash.connected = false;
+            st.clash.proxy_guard_enabled = guard_on;
+            st.clash.proxy_up_bps = 0;
+            st.clash.proxy_down_bps = 0;
+            st.clash.last_traffic_update = None;
+            if pending_cmd.is_some() {
+                st.clash.status_hint = "未检测到 Clash 内核".to_string();
             }
         }
     }
+}
+
+fn valid_port(v: &Value) -> Option<u16> {
+    v.as_u64()
+        .and_then(|p| u16::try_from(p).ok())
+        .filter(|&p| p != 0)
 }
 
 fn poll_clash_state(
     agent: &ureq::Agent,
     ep: &ClashEndpoint,
     preferred_group: &str,
+    guard_on: bool,
     state: &Arc<RwLock<AppState>>,
 ) {
-    // 1. /configs for routing mode & mixed-port (preserve previous mode if call fails — M23)
     let prev_mode = state.read().clash.mode.clone();
     let cfg_val = request_json(agent, ep, "GET", "/configs", None)
         .and_then(|(s, v)| if (200..300).contains(&s) { v } else { None });
+
     let mode = cfg_val
         .as_ref()
         .and_then(|v| v["mode"].as_str().map(|s| s.to_lowercase()))
@@ -466,12 +564,13 @@ fn poll_clash_state(
         });
     let mixed_port = cfg_val
         .as_ref()
-        .and_then(|v| v["mixed-port"].as_u64().or_else(|| v["port"].as_u64()))
-        .filter(|&p| p > 0 && p <= 65535)
-        .map(|p| p as u16)
-        .unwrap_or(7897);
+        .and_then(|v| valid_port(&v["mixed-port"]).or_else(|| valid_port(&v["port"])))
+        .unwrap_or(0);
+    let tun_enabled = cfg_val
+        .as_ref()
+        .and_then(|v| v["tun"]["enable"].as_bool())
+        .unwrap_or(false);
 
-    // 2. /proxies for active group & nodes
     let Some((status, Some(proxies_json))) = request_json(agent, ep, "GET", "/proxies", None)
     else {
         return;
@@ -483,7 +582,25 @@ fn poll_clash_state(
         return;
     };
 
-    let group_name = pick_selector_group(map, preferred_group, &mode);
+    // Collect all selectable Selector groups so user can cycle if needed
+    let mut available_groups: Vec<String> = map
+        .iter()
+        .filter(|(k, v)| v["type"].as_str() == Some("Selector") && k.as_str() != "GLOBAL")
+        .map(|(k, _)| k.clone())
+        .collect();
+    available_groups.sort();
+
+    // Prefer user's manually cycled group over config default so CycleGroup sticks!
+    let cur_selected_group = state.read().clash.active_group.clone();
+    let effective_pref = if !cur_selected_group.is_empty() && cur_selected_group != "GLOBAL" {
+        cur_selected_group.as_str()
+    } else if !preferred_group.trim().is_empty() {
+        preferred_group.trim()
+    } else {
+        ""
+    };
+
+    let group_name = pick_selector_group(map, effective_pref, &mode);
     let mut current_node = String::new();
     let mut nodes: Vec<ClashNode> = Vec::new();
 
@@ -523,6 +640,9 @@ fn poll_clash_state(
     st.clash.endpoint_desc = ep.desc();
     st.clash.mode = mode;
     st.clash.mixed_port = mixed_port;
+    st.clash.tun_enabled = tun_enabled;
+    st.clash.proxy_guard_enabled = guard_on;
+    st.clash.available_groups = available_groups;
     st.clash.active_group = group_name.unwrap_or_else(|| "PROXY".to_string());
     st.clash.current_node = if current_node.is_empty() {
         "未选择".to_string()
@@ -532,7 +652,6 @@ fn poll_clash_state(
     st.clash.nodes = nodes;
 }
 
-/// Picks the best Selector proxy group without erroneously picking GLOBAL in rule mode (M22).
 fn pick_selector_group(
     map: &serde_json::Map<String, Value>,
     preferred: &str,
@@ -549,8 +668,8 @@ fn pick_selector_group(
             .unwrap_or(false)
     };
 
-    if !preferred.trim().is_empty() && is_selector(preferred.trim()) {
-        return Some(preferred.trim().to_string());
+    if !preferred.is_empty() && is_selector(preferred) {
+        return Some(preferred.to_string());
     }
 
     let priority = [
@@ -569,7 +688,6 @@ fn pick_selector_group(
         }
     }
 
-    // Pick non-GLOBAL Selector with the largest node list
     let mut best: Option<(String, usize)> = None;
     for (k, v) in map {
         if v["type"].as_str() == Some("Selector") && k != "GLOBAL" {
@@ -597,11 +715,43 @@ fn extract_node_delay(map: &serde_json::Map<String, Value>, name: &str) -> Optio
         .map(|d| d as u32)
 }
 
+/// Compares independent GET readback against the requested action so UI never reports false success.
+fn verify_command_readback(state: &Arc<RwLock<AppState>>, cmd: ClashCommand) {
+    let mut st = state.write();
+    match cmd {
+        ClashCommand::SwitchMode(target) => {
+            if st.clash.mode == target {
+                st.clash.status_hint = format!("已生效: {}", target);
+            } else {
+                st.clash.status_hint = "模式切换未生效".to_string();
+            }
+        }
+        ClashCommand::SwitchNode { node, .. } => {
+            let matched = st.clash.current_node == node
+                || st.clash.current_node.starts_with(&format!("{} ·", node));
+            if matched {
+                st.clash.status_hint = "节点已生效".to_string();
+            } else {
+                st.clash.status_hint = "节点切换未生效".to_string();
+            }
+        }
+        ClashCommand::ToggleTun => {
+            st.clash.status_hint = if st.clash.tun_enabled {
+                "TUN 已生效".to_string()
+            } else {
+                "TUN 已关闭".to_string()
+            };
+        }
+        _ => {}
+    }
+}
+
 fn handle_command(
     agent: &ureq::Agent,
     ep: &ClashEndpoint,
     state: &Arc<RwLock<AppState>>,
     cmd: ClashCommand,
+    guard_on: bool,
 ) {
     match cmd {
         ClashCommand::RefreshNow => {}
@@ -612,9 +762,9 @@ fn handle_command(
                 .unwrap_or(false);
             let mut st = state.write();
             st.clash.status_hint = if ok {
-                String::new()
+                format!("已切换为 {}", mode)
             } else {
-                "切换模式失败".to_string()
+                "内核切换模式失败".to_string()
             };
         }
         ClashCommand::SwitchNode { group, node } => {
@@ -626,13 +776,37 @@ fn handle_command(
                 .unwrap_or(false);
             let mut st = state.write();
             st.clash.status_hint = if ok {
-                String::new()
+                "节点已生效".to_string()
             } else {
                 "切换节点失败".to_string()
             };
         }
+        ClashCommand::CycleGroup => {
+            let mut st = state.write();
+            if st.clash.available_groups.len() > 1 {
+                let idx = st
+                    .clash
+                    .available_groups
+                    .iter()
+                    .position(|g| g == &st.clash.active_group)
+                    .unwrap_or(0);
+                let next = (idx + 1) % st.clash.available_groups.len();
+                st.clash.active_group = st.clash.available_groups[next].clone();
+                st.node_scroll_offset = 0;
+            }
+        }
         ClashCommand::SetSystemProxy(target) => {
+            if guard_on {
+                // Clash Verge Rev System Proxy Guard will immediately revert direct registry edits!
+                let mut st = state.write();
+                st.clash.status_hint = "请关 Verge 代理守卫或切直连".to_string();
+                return;
+            }
             let port = state.read().clash.mixed_port;
+            if target && port == 0 {
+                state.write().clash.status_hint = "未获取到 Clash 端口".to_string();
+                return;
+            }
             if sysproxy::set_enabled(target, port) {
                 let verified = sysproxy::is_enabled();
                 let mut st = state.write();
@@ -642,10 +816,28 @@ fn handle_command(
                 } else {
                     "系统代理已关闭".to_string()
                 };
+            } else {
+                state.write().clash.status_hint = "修改系统代理失败".to_string();
             }
         }
+        ClashCommand::ToggleTun => {
+            let next = !state.read().clash.tun_enabled;
+            let body = serde_json::json!({ "tun": { "enable": next } });
+            let ok = request_json(agent, ep, "PATCH", "/configs", Some(&body))
+                .map(|(s, _)| (200..300).contains(&s))
+                .unwrap_or(false);
+            let mut st = state.write();
+            st.clash.status_hint = if ok {
+                if next {
+                    "TUN 已请求开启".to_string()
+                } else {
+                    "TUN 已请求关闭".to_string()
+                }
+            } else {
+                "TUN 切换失败(需服务权限)".to_string()
+            };
+        }
         ClashCommand::TestAllDelays => {
-            // Run delay test in its own background thread so mode/node commands are NEVER blocked (M24)
             let already_testing = {
                 let mut st = state.write();
                 if st.clash.testing_delay {
@@ -706,7 +898,6 @@ fn test_single_delay(agent: &ureq::Agent, ep: &ClashEndpoint, name: &str) -> Opt
     val["delay"].as_u64().filter(|&d| d > 0).map(|d| d as u32)
 }
 
-/// Streams real-time proxy upload/download speed from Mihomo `/traffic` over HTTP or Named Pipe (S02, M21).
 fn traffic_loop(
     state: Arc<RwLock<AppState>>,
     active_ep_shared: Arc<RwLock<Option<(u64, ClashEndpoint)>>>,
@@ -744,7 +935,6 @@ fn traffic_loop(
             }
         }
 
-        // Stream disconnected -> clear stale traffic speed (M21)
         {
             let mut st = state.write();
             st.clash.proxy_up_bps = 0;
@@ -755,7 +945,6 @@ fn traffic_loop(
     }
 }
 
-/// Reads streaming `/traffic` JSON lines over Named Pipe with per-chunk 5s timeout & endpoint cancel check (P0-01).
 fn read_pipe_traffic_stream(
     file: &mut std::fs::File,
     my_gen: u64,
@@ -777,7 +966,6 @@ fn read_pipe_traffic_stream(
         }
 
         let deadline = Instant::now() + Duration::from_secs(5);
-        // Streaming /traffic emits ~1 line/sec; 150ms step cuts idle PeekNamedPipe syscalls by ~85% (Top 2)
         let Ok(avail) = pipe_wait_readable(file, deadline, Duration::from_millis(150)) else {
             break;
         };
@@ -828,7 +1016,6 @@ fn read_traffic_lines<R: Read>(
     active_ep_shared: &Arc<RwLock<Option<(u64, ClashEndpoint)>>>,
 ) {
     for line in reader.lines() {
-        // Abort old stream immediately if endpoint changed (M20)
         let still_same = active_ep_shared
             .read()
             .as_ref()
