@@ -69,37 +69,23 @@ mod imp {
                 return false;
             }
 
-            // If enabling and ProxyServer is empty, populate it from Clash mixed-port (default 7897)
+            // When enabling, always ensure ProxyServer points to active Clash mixed-port (avoid stale proxy!)
             if enable {
                 let srv_name = to_wide("ProxyServer");
-                let mut existing_len: u32 = 0;
-                let has_srv = RegQueryValueExW(
+                let port = if mixed_port > 0 { mixed_port } else { 7897 };
+                let addr = format!("127.0.0.1:{}", port);
+                let wide = to_wide(&addr);
+                let bytes = std::slice::from_raw_parts(
+                    wide.as_ptr() as *const u8,
+                    wide.len() * 2,
+                );
+                let _ = RegSetValueExW(
                     hkey,
                     PCWSTR(srv_name.as_ptr()),
-                    None,
-                    None,
-                    None,
-                    Some(&mut existing_len),
-                )
-                .is_ok()
-                    && existing_len > 4;
-
-                if !has_srv {
-                    let port = if mixed_port > 0 { mixed_port } else { 7897 };
-                    let addr = format!("127.0.0.1:{}", port);
-                    let wide = to_wide(&addr);
-                    let bytes = std::slice::from_raw_parts(
-                        wide.as_ptr() as *const u8,
-                        wide.len() * 2,
-                    );
-                    let _ = RegSetValueExW(
-                        hkey,
-                        PCWSTR(srv_name.as_ptr()),
-                        0,
-                        REG_SZ,
-                        Some(bytes),
-                    );
-                }
+                    0,
+                    REG_SZ,
+                    Some(bytes),
+                );
             }
 
             let val_name = to_wide("ProxyEnable");

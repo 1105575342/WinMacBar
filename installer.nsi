@@ -1,7 +1,7 @@
 Unicode True
 !include "MUI2.nsh"
 
-Name "WinMacBar 1.0.5"
+Name "WinMacBar 1.0.6"
 OutFile "dist/WinMacBar-Setup-x64.exe"
 InstallDir "$LOCALAPPDATA\WinMacBar"
 InstallDirRegKey HKCU "Software\WinMacBar" "InstallDir"
@@ -54,7 +54,7 @@ Section "WinMacBar 主程序 (必需)" SecMain
   WriteUninstaller "$INSTDIR\Uninstall.exe"
 
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\WinMacBar" "DisplayName" "WinMacBar - macOS 风格顶部状态栏"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\WinMacBar" "DisplayVersion" "1.0.5"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\WinMacBar" "DisplayVersion" "1.0.6"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\WinMacBar" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\WinMacBar" "Publisher" "WinMacBar"
 

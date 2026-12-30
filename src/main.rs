@@ -314,16 +314,14 @@ mod win_main {
 
     fn sync_bar_visibility_and_position(renegotiate: bool, reset_appbar: bool) {
         let plan = with_rt(|rt| {
-            let should_show = rt.state.read().should_bar_be_visible();
             let user_hidden = rt.state.read().user_hidden;
             if reset_appbar {
                 rt.appbar.reset_after_explorer_restart();
-                // Clear potentially stale shell_fullscreen after Explorer restart (P0-03)
+                // Clear stale shell_fullscreen BEFORE computing should_show (P0-03)
                 rt.state.write().shell_fullscreen = false;
             }
             if user_hidden {
                 rt.appbar.unregister();
-                // AppBar unregistered won't receive ABN_FULLSCREENAPP exit; clear stale flag (P0-03)
                 rt.state.write().shell_fullscreen = false;
             } else if renegotiate {
                 let h = rt.state.read().config.bar_height;
@@ -331,6 +329,7 @@ mod win_main {
                 rt.bar_renderer
                     .resize(rt.geo.w as u32, rt.geo.h as u32, rt.geo.dpi);
             }
+            let should_show = rt.state.read().should_bar_be_visible();
             let prev_hidden = rt.state.read().bar_currently_hidden;
             rt.state.write().bar_currently_hidden = !should_show;
             (
@@ -1077,11 +1076,15 @@ mod win_main {
                             launch_clash_verge();
                         }
                         PopupAction::ToggleSystemProxy => {
-                            let _ = with_rt(|rt| {
+                            let target = with_rt(|rt| {
                                 let mut st = rt.state.write();
-                                st.clash.system_proxy_enabled = !st.clash.system_proxy_enabled;
+                                let next = !st.clash.system_proxy_enabled;
+                                st.clash.system_proxy_enabled = next;
+                                next
                             });
-                            clash_ctrl.send(ClashCommand::ToggleSystemProxy);
+                            if let Some(next) = target {
+                                clash_ctrl.send(ClashCommand::SetSystemProxy(next));
+                            }
                         }
                         PopupAction::SwitchMode(mode) => {
                             let _ = with_rt(|rt| rt.state.write().clash.mode = mode.clone());

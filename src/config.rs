@@ -144,13 +144,24 @@ impl AppConfig {
                 "Refusing to overwrite malformed config.json",
             ));
         }
+        let target = config_path();
+        // Also verify current on-disk file isn't malformed if user edited it while running (P0-02)
+        if target.exists() {
+            if let Ok(existing) = fs::read_to_string(&target) {
+                if serde_json::from_str::<serde_json::Value>(&existing).is_err() {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "Refusing to overwrite externally malformed config.json",
+                    ));
+                }
+            }
+        }
         let dir = config_dir();
         fs::create_dir_all(&dir)?;
         let raw = serde_json::to_string_pretty(self)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
         let tmp = dir.join("config.json.tmp");
         fs::write(&tmp, raw)?;
-        let target = config_path();
         atomic_replace_file(&tmp, &target)
     }
 }

@@ -16,7 +16,7 @@ pub enum ClashCommand {
     RefreshNow,
     SwitchMode(String),
     SwitchNode { group: String, node: String },
-    ToggleSystemProxy,
+    SetSystemProxy(bool),
     TestAllDelays,
 }
 
@@ -631,13 +631,9 @@ fn handle_command(
                 "切换节点失败".to_string()
             };
         }
-        ClashCommand::ToggleSystemProxy => {
-            let (cur, port) = {
-                let st = state.read();
-                (st.clash.system_proxy_enabled, st.clash.mixed_port)
-            };
-            let next = !cur;
-            if sysproxy::set_enabled(next, port) {
+        ClashCommand::SetSystemProxy(target) => {
+            let port = state.read().clash.mixed_port;
+            if sysproxy::set_enabled(target, port) {
                 let verified = sysproxy::is_enabled();
                 let mut st = state.write();
                 st.clash.system_proxy_enabled = verified;
