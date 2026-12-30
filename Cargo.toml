@@ -1,6 +1,6 @@
 [package]
 name = "win-macbar"
-version = "1.0.0"
+version = "1.0.7"
 edition = "2021"
 rust-version = "1.85"
 description = "Lightweight macOS-style top status bar for Windows 11 with Clash Verge and QQ Music lyrics"

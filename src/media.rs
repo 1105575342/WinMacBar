@@ -54,9 +54,20 @@ fn win_media_loop(state: Arc<RwLock<AppState>>, rx: Receiver<MediaCommand>) {
     let mut last_track_key = String::new();
     let mut last_position_ms: u64 = 0;
     let mut last_playing = false;
+    let mut currently_visible = false;
 
     loop {
-        let pending_cmd = rx.try_recv().ok();
+        // Wake up instantaneously on Play/Pause/Next/Prev commands; back off to 2s when QQ Music is closed (Top 4)
+        let wait_dur = if currently_visible {
+            Duration::from_millis(600)
+        } else {
+            Duration::from_millis(2000)
+        };
+        let pending_cmd = match rx.recv_timeout(wait_dur) {
+            Ok(cmd) => Some(cmd),
+            Err(mpsc::RecvTimeoutError::Timeout) => None,
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        };
         let qq_only = state.read().config.qq_music_only;
 
         if manager.is_none() {
@@ -129,9 +140,11 @@ fn win_media_loop(state: Arc<RwLock<AppState>>, rx: Receiver<MediaCommand>) {
                 .unwrap_or((0, 0));
 
             if title.trim().is_empty() {
+                currently_visible = false;
                 let mut st = state.write();
                 st.media.visible = false;
             } else {
+                currently_visible = true;
                 let track_key = format!("{}||{}||{}", title.trim(), artist.trim(), dur_ms / 1000);
                 let track_changed = track_key != last_track_key;
                 let mut spawned_gen: Option<u64> = None;
@@ -193,6 +206,7 @@ fn win_media_loop(state: Arc<RwLock<AppState>>, rx: Receiver<MediaCommand>) {
                 }
             }
         } else {
+            currently_visible = false;
             last_track_key.clear();
             last_playing = false;
             let mut st = state.write();
@@ -202,8 +216,6 @@ fn win_media_loop(state: Arc<RwLock<AppState>>, rx: Receiver<MediaCommand>) {
                 st.media.lyrics.clear();
             }
         }
-
-        thread::sleep(Duration::from_millis(600));
     }
 }
 

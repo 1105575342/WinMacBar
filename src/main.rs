@@ -287,7 +287,7 @@ mod win_main {
                 SWP_NOACTIVATE | SWP_SHOWWINDOW,
             );
             let _ = ShowWindow(bar_hwnd, SW_SHOWNOACTIVATE);
-            SetTimer(bar_hwnd, TIMER_RENDER, 500, None);
+            SetTimer(bar_hwnd, TIMER_RENDER, 1000, None);
             SetTimer(bar_hwnd, TIMER_FULLSCREEN, 500, None);
 
             // Standard Win32 message loop checking > 0 (handles -1 error properly — M04)
@@ -757,7 +757,8 @@ mod win_main {
                     {
                         if timer_changed {
                             let _ = KillTimer(hwnd, TIMER_RENDER);
-                            SetTimer(hwnd, TIMER_RENDER, if need_fast { 65 } else { 500 }, None);
+                            // 65ms (~15 FPS) only while QQ Music lyrics are actively playing; 1000ms (1 FPS) otherwise (Top 1)
+                            SetTimer(hwnd, TIMER_RENDER, if need_fast { 65 } else { 1000 }, None);
                         }
                         // Auto-close orphaned popup if Clash disconnected (M25)
                         if !clash_conn && IsWindowVisible(popup_hwnd).as_bool() {
@@ -765,7 +766,8 @@ mod win_main {
                         }
                         if visible {
                             let _ = InvalidateRect(hwnd, None, false);
-                            if popup_open && clash_conn {
+                            // Only repaint popup on slow cadence (never at 15 FPS just because lyrics are playing — Top 1)
+                            if popup_open && clash_conn && !need_fast {
                                 let _ = InvalidateRect(popup_hwnd, None, false);
                             }
                         }

@@ -73,19 +73,16 @@ mod win {
         }
     }
 
-    pub fn read_memory() -> (u32, f32, f32) {
+    pub fn read_memory_pct() -> u32 {
         unsafe {
             let mut status = MEMORYSTATUSEX {
                 dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
                 ..Default::default()
             };
             if GlobalMemoryStatusEx(&mut status).is_ok() {
-                let total_gb = status.ullTotalPhys as f64 / (1024.0 * 1024.0 * 1024.0);
-                let avail_gb = status.ullAvailPhys as f64 / (1024.0 * 1024.0 * 1024.0);
-                let used_gb = (total_gb - avail_gb).max(0.0);
-                (status.dwMemoryLoad, used_gb as f32, total_gb as f32)
+                status.dwMemoryLoad
             } else {
-                (0, 0.0, 0.0)
+                0
             }
         }
     }
@@ -140,19 +137,24 @@ mod win {
         }
     }
 
-    pub fn read_active_app_name() -> String {
+    /// Returns `(hwnd_raw, app_name)`, skipping `OpenProcess` whenever foreground HWND hasn't changed (Top 5).
+    pub fn read_active_app_cached(last_hwnd: isize) -> Option<(isize, String)> {
         unsafe {
             let hwnd = GetForegroundWindow();
+            let raw = hwnd.0 as isize;
+            if raw == last_hwnd {
+                return None;
+            }
             if hwnd.0.is_null() {
-                return "Desktop".to_string();
+                return Some((0, "Desktop".to_string()));
             }
             let mut pid: u32 = 0;
             GetWindowThreadProcessId(hwnd, Some(&mut pid));
             if pid == 0 {
-                return "Desktop".to_string();
+                return Some((raw, "Desktop".to_string()));
             }
             let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
-                return "Windows".to_string();
+                return Some((raw, "Windows".to_string()));
             };
             let mut buf = [0u16; 260];
             let mut size = buf.len() as u32;
@@ -165,14 +167,14 @@ mod win {
             .is_ok();
             let _ = CloseHandle(handle);
             if !ok || size == 0 {
-                return "Windows".to_string();
+                return Some((raw, "Windows".to_string()));
             }
             let path = String::from_utf16_lossy(&buf[..size as usize]);
             let stem = std::path::Path::new(&path)
                 .file_stem()
                 .and_then(|s| s.to_str())
                 .unwrap_or("Windows");
-            prettify_app_name(stem)
+            Some((raw, prettify_app_name(stem)))
         }
     }
 
@@ -212,10 +214,20 @@ pub fn spawn_sysinfo_worker(state: Arc<RwLock<AppState>>) {
             let (mut prev_out, mut prev_in, _) = win::read_network_bytes();
             let mut prev_t = Instant::now();
             let mut tick: u64 = 0;
+            let mut last_fg_hwnd: isize = -1;
 
             loop {
                 thread::sleep(Duration::from_millis(1000));
                 tick += 1;
+
+                let (want_app, want_cpu_mem, want_bat) = {
+                    let st = state.read();
+                    (
+                        st.config.show_active_app,
+                        st.config.show_cpu_mem,
+                        st.config.show_battery,
+                    )
+                };
 
                 let now = Instant::now();
                 let dt = now.duration_since(prev_t).as_secs_f64().max(0.2);
@@ -227,34 +239,49 @@ pub fn spawn_sysinfo_worker(state: Arc<RwLock<AppState>>) {
                 prev_out = cur_out;
                 prev_in = cur_in;
 
-                let active_app = win::read_active_app_name();
-
-                // Sample CPU, memory, battery every 2 seconds to keep overhead near zero
-                let slow_sample = tick % 2 == 1;
-                let (cpu_pct, mem_info, bat_info) = if slow_sample {
-                    (
-                        Some(cpu.sample()),
-                        Some(win::read_memory()),
-                        Some(win::read_battery()),
-                    )
+                let active_app_update = if want_app {
+                    if let Some((h, name)) = win::read_active_app_cached(last_fg_hwnd) {
+                        last_fg_hwnd = h;
+                        Some(name)
+                    } else {
+                        None
+                    }
                 } else {
-                    (None, None, None)
+                    None
+                };
+
+                // Only sample CPU/RAM/Battery when enabled in config (Top 5)
+                let slow_sample = tick % 2 == 1;
+                let cpu_pct = if slow_sample && want_cpu_mem {
+                    Some(cpu.sample())
+                } else {
+                    None
+                };
+                let mem_pct = if slow_sample && want_cpu_mem {
+                    Some(win::read_memory_pct())
+                } else {
+                    None
+                };
+                let bat_info = if slow_sample && want_bat {
+                    Some(win::read_battery())
+                } else {
+                    None
                 };
 
                 let mut st = state.write();
                 st.system.net_up_bps = up_bps;
                 st.system.net_down_bps = down_bps;
                 st.system.net_connected = connected;
-                if active_app != "WinMacBar" {
-                    st.system.active_app = active_app;
+                if let Some(app) = active_app_update {
+                    if app != "WinMacBar" {
+                        st.system.active_app = app;
+                    }
                 }
                 if let Some(c) = cpu_pct {
                     st.system.cpu_pct = c;
                 }
-                if let Some((pct, used, total)) = mem_info {
+                if let Some(pct) = mem_pct {
                     st.system.mem_pct = pct;
-                    st.system.mem_used_gb = used;
-                    st.system.mem_total_gb = total;
                 }
                 if let Some((has_bat, pct, charging)) = bat_info {
                     st.system.has_battery = has_bat;

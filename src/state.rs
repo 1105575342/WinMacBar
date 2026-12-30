@@ -7,8 +7,6 @@ use std::time::{Duration, Instant};
 pub struct SystemMetrics {
     pub cpu_pct: f32,
     pub mem_pct: u32,
-    pub mem_used_gb: f32,
-    pub mem_total_gb: f32,
     pub net_up_bps: u64,
     pub net_down_bps: u64,
     pub net_connected: bool,
@@ -121,14 +119,9 @@ impl MediaState {
             return (fallback, 0.0);
         }
 
-        let mut idx: Option<usize> = None;
-        for (i, line) in self.lyrics.iter().enumerate() {
-            if line.time_ms <= pos_ms {
-                idx = Some(i);
-            } else {
-                break;
-            }
-        }
+        // Binary search O(log N) for the active lyric line (Top 6)
+        let next_idx = self.lyrics.partition_point(|l| l.time_ms <= pos_ms);
+        let idx = next_idx.checked_sub(1);
 
         match idx {
             Some(i) => {

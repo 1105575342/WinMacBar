@@ -239,8 +239,37 @@ pub mod win {
         }
     }
 
+    struct BarBrushes {
+        white: ID2D1SolidColorBrush,
+        white_soft: ID2D1SolidColorBrush,
+        pill_bg: ID2D1SolidColorBrush,
+        hover_bg: ID2D1SolidColorBrush,
+        emerald: ID2D1SolidColorBrush,
+        accent_pink: ID2D1SolidColorBrush,
+        hairline: ID2D1SolidColorBrush,
+        fox_active: ID2D1SolidColorBrush,
+        fox_inactive: ID2D1SolidColorBrush,
+    }
+
+    impl BarBrushes {
+        unsafe fn create(rt: &ID2D1HwndRenderTarget) -> windows::core::Result<Self> {
+            Ok(Self {
+                white: rt.CreateSolidColorBrush(&rgba(248, 250, 252, 0.96), None)?,
+                white_soft: rt.CreateSolidColorBrush(&rgba(226, 232, 240, 0.72), None)?,
+                pill_bg: rt.CreateSolidColorBrush(&rgba(255, 255, 255, 0.10), None)?,
+                hover_bg: rt.CreateSolidColorBrush(&rgba(255, 255, 255, 0.20), None)?,
+                emerald: rt.CreateSolidColorBrush(&rgba(52, 211, 153, 1.0), None)?,
+                accent_pink: rt.CreateSolidColorBrush(&rgba(244, 114, 182, 0.85), None)?,
+                hairline: rt.CreateSolidColorBrush(&rgba(255, 255, 255, 0.12), None)?,
+                fox_active: rt.CreateSolidColorBrush(&rgba(249, 115, 22, 1.0), None)?,
+                fox_inactive: rt.CreateSolidColorBrush(&rgba(148, 163, 184, 0.72), None)?,
+            })
+        }
+    }
+
     pub struct BarRenderer {
         rt: Option<ID2D1HwndRenderTarget>,
+        brushes: Option<BarBrushes>,
         hwnd: HWND,
         width: u32,
         height: u32,
@@ -250,6 +279,7 @@ pub mod win {
         pub fn new(hwnd: HWND, width: u32, height: u32) -> Self {
             Self {
                 rt: None,
+                brushes: None,
                 hwnd,
                 width: width.max(1),
                 height: height.max(1),
@@ -271,6 +301,7 @@ pub mod win {
                         .is_err()
                     {
                         self.rt = None;
+                        self.brushes = None;
                     }
                 }
             }
@@ -278,9 +309,15 @@ pub mod win {
 
         pub fn render(&mut self, ctx: &D2DContext, state: &mut AppState) {
             if self.rt.is_none() {
-                self.rt = ctx.create_target(self.hwnd, self.width, self.height).ok();
+                if let Ok(rt) = ctx.create_target(self.hwnd, self.width, self.height) {
+                    let br = unsafe { BarBrushes::create(&rt).ok() };
+                    if br.is_some() {
+                        self.rt = Some(rt);
+                        self.brushes = br;
+                    }
+                }
             }
-            let Some(ref rt) = self.rt else {
+            let (Some(ref rt), Some(ref br)) = (&self.rt, &self.brushes) else {
                 return;
             };
 
@@ -299,29 +336,13 @@ pub mod win {
                 };
                 rt.Clear(Some(&rgba(18, 20, 28, bg_a)));
 
-                let brushes = (
-                    rt.CreateSolidColorBrush(&rgba(248, 250, 252, 0.96), None),
-                    rt.CreateSolidColorBrush(&rgba(226, 232, 240, 0.72), None),
-                    rt.CreateSolidColorBrush(&rgba(255, 255, 255, 0.10), None),
-                    rt.CreateSolidColorBrush(&rgba(255, 255, 255, 0.20), None),
-                    rt.CreateSolidColorBrush(&rgba(52, 211, 153, 1.0), None),
-                    rt.CreateSolidColorBrush(&rgba(244, 114, 182, 0.85), None),
-                    rt.CreateSolidColorBrush(&rgba(255, 255, 255, 0.12), None),
-                );
-                let (
-                    Ok(white),
-                    Ok(white_soft),
-                    Ok(pill_bg),
-                    Ok(hover_bg),
-                    Ok(emerald),
-                    Ok(accent_pink),
-                    Ok(hairline),
-                ) = brushes
-                else {
-                    let _ = rt.EndDraw(None, None);
-                    self.rt = None;
-                    return;
-                };
+                let white = br.white.clone();
+                let white_soft = br.white_soft.clone();
+                let pill_bg = br.pill_bg.clone();
+                let hover_bg = br.hover_bg.clone();
+                let emerald = br.emerald.clone();
+                let accent_pink = br.accent_pink.clone();
+                let hairline = br.hairline.clone();
 
                 // Bottom hairline border
                 rt.DrawLine(
@@ -651,21 +672,14 @@ pub mod win {
 
                     let icon_cx = cap_rect.left + 14.0;
                     let fox_active = state.clash.is_proxy_active();
-                    let fox_color = if fox_active {
-                        rgba(249, 115, 22, 1.0) // Vibrant Clash Fox Orange when proxy ON
-                    } else {
-                        rgba(148, 163, 184, 0.72) // Muted gray when proxy OFF / Direct
-                    };
-                    if let Ok(fox_brush) = rt.CreateSolidColorBrush(&fox_color, None) {
-                        draw_clash_fox_icon(
-                            &ctx.factory,
-                            rt,
-                            icon_cx,
-                            cy,
-                            &fox_brush,
-                            if fox_active { &white } else { &white_soft },
-                        );
-                    }
+                    draw_clash_fox_icon(
+                        &ctx.factory,
+                        rt,
+                        icon_cx,
+                        cy,
+                        if fox_active { &br.fox_active } else { &br.fox_inactive },
+                        if fox_active { &white } else { &white_soft },
+                    );
 
                     draw_text(
                         rt,
@@ -886,6 +900,7 @@ pub mod win {
                     state.hit_zones = zones;
                 } else {
                     self.rt = None;
+                    self.brushes = None;
                 }
             }
         }

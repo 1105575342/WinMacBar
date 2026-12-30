@@ -220,9 +220,9 @@ fn request_json(
     }
 }
 
-/// Non-blocking Windows Named Pipe readiness check with deadline so pipe I/O NEVER hangs (P0-01).
+/// Non-blocking Windows Named Pipe readiness check with configurable poll step (Top 2).
 #[cfg(windows)]
-fn pipe_wait_readable(file: &std::fs::File, deadline: Instant) -> Result<usize, ()> {
+fn pipe_wait_readable(file: &std::fs::File, deadline: Instant, step: Duration) -> Result<usize, ()> {
     use std::os::windows::io::AsRawHandle;
     use windows::Win32::Foundation::HANDLE;
     use windows::Win32::System::Pipes::PeekNamedPipe;
@@ -240,12 +240,12 @@ fn pipe_wait_readable(file: &std::fs::File, deadline: Instant) -> Result<usize, 
         if Instant::now() >= deadline {
             return Err(());
         }
-        thread::sleep(Duration::from_millis(25));
+        thread::sleep(step);
     }
 }
 
 #[cfg(not(windows))]
-fn pipe_wait_readable(_file: &std::fs::File, _deadline: Instant) -> Result<usize, ()> {
+fn pipe_wait_readable(_file: &std::fs::File, _deadline: Instant, _step: Duration) -> Result<usize, ()> {
     Err(())
 }
 
@@ -285,7 +285,7 @@ fn pipe_http_json(
     let mut buf = [0u8; 8192];
 
     while raw.len() < MAX_RESP_BYTES {
-        match pipe_wait_readable(&file, deadline) {
+        match pipe_wait_readable(&file, deadline, Duration::from_millis(15)) {
             Ok(avail) => {
                 let to_read = avail.min(buf.len()).min(MAX_RESP_BYTES - raw.len());
                 match file.read(&mut buf[..to_read]) {
@@ -777,7 +777,8 @@ fn read_pipe_traffic_stream(
         }
 
         let deadline = Instant::now() + Duration::from_secs(5);
-        let Ok(avail) = pipe_wait_readable(file, deadline) else {
+        // Streaming /traffic emits ~1 line/sec; 150ms step cuts idle PeekNamedPipe syscalls by ~85% (Top 2)
+        let Ok(avail) = pipe_wait_readable(file, deadline, Duration::from_millis(150)) else {
             break;
         };
         let to_read = avail.min(buf.len());
