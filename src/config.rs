@@ -44,6 +44,13 @@ pub struct AppConfig {
     pub auto_hide_fullscreen: bool,
     /// Manual lyric timing offset in milliseconds (positive = earlier, negative = later).
     pub lyric_offset_ms: i64,
+    /// Internal guard: false when an existing malformed config.json was detected so we NEVER overwrite it (P0-02).
+    #[serde(skip, default = "default_true")]
+    pub loaded_clean: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Default for AppConfig {
@@ -61,6 +68,7 @@ impl Default for AppConfig {
             show_battery: false,
             auto_hide_fullscreen: true,
             lyric_offset_ms: 0,
+            loaded_clean: true,
         }
     }
 }
@@ -98,12 +106,15 @@ impl AppConfig {
         let path = config_path();
         if path.exists() {
             if let Ok(raw) = fs::read_to_string(&path) {
-                if let Ok(cfg) = serde_json::from_str::<AppConfig>(&raw) {
+                if let Ok(mut cfg) = serde_json::from_str::<AppConfig>(&raw) {
+                    cfg.loaded_clean = true;
                     return cfg.sanitize();
                 }
             }
-            // File exists but failed to read/parse: return defaults in memory without clobbering disk!
-            return Self::default();
+            // Existing malformed file: keep defaults in memory and mark dirty so save() never clobbers disk (P0-02)
+            let mut cfg = Self::default();
+            cfg.loaded_clean = false;
+            return cfg;
         }
         let cfg = Self::default();
         let _ = cfg.save();
@@ -113,7 +124,8 @@ impl AppConfig {
     /// Reloads config from disk; returns None if reading/parsing fails so caller keeps last valid config.
     pub fn try_reload() -> Option<Self> {
         let raw = fs::read_to_string(config_path()).ok()?;
-        let cfg = serde_json::from_str::<AppConfig>(&raw).ok()?;
+        let mut cfg = serde_json::from_str::<AppConfig>(&raw).ok()?;
+        cfg.loaded_clean = true;
         Some(cfg.sanitize())
     }
 
@@ -124,8 +136,14 @@ impl AppConfig {
         }
     }
 
-    /// Atomic save via temporary file + rename so partial writes never corrupt config.json.
+    /// Atomic save via temporary file + Windows MoveFileExW(MOVEFILE_REPLACE_EXISTING) (P0-02).
     pub fn save(&self) -> std::io::Result<()> {
+        if !self.loaded_clean {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "Refusing to overwrite malformed config.json",
+            ));
+        }
         let dir = config_dir();
         fs::create_dir_all(&dir)?;
         let raw = serde_json::to_string_pretty(self)
@@ -133,9 +151,38 @@ impl AppConfig {
         let tmp = dir.join("config.json.tmp");
         fs::write(&tmp, raw)?;
         let target = config_path();
-        if target.exists() {
-            let _ = fs::remove_file(&target);
-        }
-        fs::rename(tmp, target)
+        atomic_replace_file(&tmp, &target)
     }
+}
+
+#[cfg(windows)]
+fn atomic_replace_file(src: &std::path::Path, dst: &std::path::Path) -> std::io::Result<()> {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::PCWSTR;
+    use windows::Win32::Storage::FileSystem::{
+        MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+    };
+
+    let to_wide = |p: &std::path::Path| -> Vec<u16> {
+        OsStr::new(p.as_os_str())
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect()
+    };
+    let s = to_wide(src);
+    let d = to_wide(dst);
+    unsafe {
+        MoveFileExW(
+            PCWSTR(s.as_ptr()),
+            PCWSTR(d.as_ptr()),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+        )
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))
+    }
+}
+
+#[cfg(not(windows))]
+fn atomic_replace_file(src: &std::path::Path, dst: &std::path::Path) -> std::io::Result<()> {
+    fs::rename(src, dst)
 }

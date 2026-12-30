@@ -218,7 +218,36 @@ fn request_json(
     }
 }
 
-/// Lightweight HTTP/1.1 client directly over a Windows Named Pipe (S02).
+/// Non-blocking Windows Named Pipe readiness check with deadline so pipe I/O NEVER hangs (P0-01).
+#[cfg(windows)]
+fn pipe_wait_readable(file: &std::fs::File, deadline: Instant) -> Result<usize, ()> {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::Pipes::PeekNamedPipe;
+
+    let handle = HANDLE(file.as_raw_handle() as _);
+    loop {
+        let mut avail: u32 = 0;
+        let ok = unsafe { PeekNamedPipe(handle, None, 0, None, Some(&mut avail), None).is_ok() };
+        if !ok {
+            return Err(());
+        }
+        if avail > 0 {
+            return Ok(avail as usize);
+        }
+        if Instant::now() >= deadline {
+            return Err(());
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+}
+
+#[cfg(not(windows))]
+fn pipe_wait_readable(_file: &std::fs::File, _deadline: Instant) -> Result<usize, ()> {
+    Err(())
+}
+
+/// Lightweight HTTP/1.1 client over Windows Named Pipe with 3s timeout & 2MB cap (S02, P0-01).
 fn pipe_http_json(
     pipe_path: &str,
     method: &str,
@@ -248,8 +277,24 @@ fn pipe_http_json(
     }
     file.flush().ok()?;
 
+    const MAX_RESP_BYTES: usize = 2 * 1024 * 1024;
+    let deadline = Instant::now() + Duration::from_secs(3);
     let mut raw = Vec::new();
-    let _ = file.read_to_end(&mut raw);
+    let mut buf = [0u8; 8192];
+
+    while raw.len() < MAX_RESP_BYTES {
+        match pipe_wait_readable(&file, deadline) {
+            Ok(avail) => {
+                let to_read = avail.min(buf.len()).min(MAX_RESP_BYTES - raw.len());
+                match file.read(&mut buf[..to_read]) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => raw.extend_from_slice(&buf[..n]),
+                }
+            }
+            Err(_) => break,
+        }
+    }
+
     parse_http_response(&raw)
 }
 
@@ -663,21 +708,7 @@ fn traffic_loop(
                 if let Ok(mut file) = OpenOptions::new().read(true).write(true).open(path) {
                     let req = "GET /traffic HTTP/1.1\r\nHost: localhost\r\n\r\n";
                     if file.write_all(req.as_bytes()).is_ok() && file.flush().is_ok() {
-                        let mut reader = BufReader::new(file);
-                        // Skip HTTP response headers until blank line
-                        let mut header_line = String::new();
-                        loop {
-                            header_line.clear();
-                            match reader.read_line(&mut header_line) {
-                                Ok(0) | Err(_) => break,
-                                Ok(_) => {
-                                    if header_line == "\r\n" || header_line == "\n" {
-                                        break;
-                                    }
-                                }
-                            }
-                        }
-                        read_traffic_lines(reader, my_gen, &state, &active_ep_shared);
+                        read_pipe_traffic_stream(&mut file, my_gen, &state, &active_ep_shared);
                     }
                 }
             }
@@ -691,6 +722,71 @@ fn traffic_loop(
             st.clash.last_traffic_update = None;
         }
         thread::sleep(Duration::from_secs(2));
+    }
+}
+
+/// Reads streaming `/traffic` JSON lines over Named Pipe with per-chunk 5s timeout & endpoint cancel check (P0-01).
+fn read_pipe_traffic_stream(
+    file: &mut std::fs::File,
+    my_gen: u64,
+    state: &Arc<RwLock<AppState>>,
+    active_ep_shared: &Arc<RwLock<Option<(u64, ClashEndpoint)>>>,
+) {
+    let mut acc = Vec::new();
+    let mut headers_done = false;
+    let mut buf = [0u8; 4096];
+
+    loop {
+        let still_same = active_ep_shared
+            .read()
+            .as_ref()
+            .map(|(g, _)| *g == my_gen)
+            .unwrap_or(false);
+        if !still_same {
+            break;
+        }
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let Ok(avail) = pipe_wait_readable(file, deadline) else {
+            break;
+        };
+        let to_read = avail.min(buf.len());
+        match file.read(&mut buf[..to_read]) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                acc.extend_from_slice(&buf[..n]);
+                if acc.len() > 64 * 1024 {
+                    acc.clear();
+                    break;
+                }
+            }
+        }
+
+        if !headers_done {
+            if let Some(pos) = acc.windows(4).position(|w| w == b"\r\n\r\n") {
+                acc.drain(..pos + 4);
+                headers_done = true;
+            } else {
+                continue;
+            }
+        }
+
+        while let Some(nl) = acc.iter().position(|&b| b == b'\n') {
+            let line_bytes: Vec<u8> = acc.drain(..=nl).collect();
+            if let Ok(txt) = std::str::from_utf8(&line_bytes) {
+                let trimmed = txt.trim();
+                if trimmed.starts_with('{') {
+                    if let Ok(val) = serde_json::from_str::<Value>(trimmed) {
+                        let up = val["up"].as_u64().unwrap_or(0);
+                        let down = val["down"].as_u64().unwrap_or(0);
+                        let mut st = state.write();
+                        st.clash.proxy_up_bps = up;
+                        st.clash.proxy_down_bps = down;
+                        st.clash.last_traffic_update = Some(Instant::now());
+                    }
+                }
+            }
+        }
     }
 }
 

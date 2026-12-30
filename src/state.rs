@@ -164,6 +164,7 @@ pub enum HoverZone {
     MediaNext,
     Clash,
     Wifi,
+    ControlCenter,
     Clock,
 }
 
@@ -193,6 +194,7 @@ pub struct HitZones {
     pub media_next: RectF,
     pub clash: RectF,
     pub wifi: RectF,
+    pub control_center: RectF,
     pub clock: RectF,
 }
 

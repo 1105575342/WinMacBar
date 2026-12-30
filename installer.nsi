@@ -1,7 +1,7 @@
 Unicode True
 !include "MUI2.nsh"
 
-Name "WinMacBar 1.0.2"
+Name "WinMacBar 1.0.3"
 OutFile "dist/WinMacBar-Setup-x64.exe"
 InstallDir "$LOCALAPPDATA\WinMacBar"
 InstallDirRegKey HKCU "Software\WinMacBar" "InstallDir"
@@ -23,17 +23,22 @@ SetCompressor /SOLID lzma
 
 !insertmacro MUI_LANGUAGE "SimpChinese"
 
-; Gracefully ask existing WinMacBar to close (so AppBar & TrayIcon unregister cleanly — S05)
+; Gracefully ask existing WinMacBar to close and wait up to 3s without blind taskkill /IM (P1-06)
 !macro GracefulStopWinMacBar ID
+  StrCpy $1 0
+  retry_stop_${ID}:
   FindWindow $0 "WinMacBarTopClass" ""
   IntCmp $0 0 done_stop_${ID}
-  SendMessage $0 0x0010 0 0 /TIMEOUT=1500
-  Sleep 600
-  FindWindow $0 "WinMacBarTopClass" ""
-  IntCmp $0 0 done_stop_${ID}
-  nsExec::ExecToStack 'taskkill /F /IM WinMacBar.exe'
-  Pop $1
-  Pop $2
+  SendMessage $0 0x0010 0 0 /TIMEOUT=1000
+  Sleep 300
+  IntOp $1 $1 + 1
+  IntCmp $1 10 ask_user_${ID} retry_stop_${ID} ask_user_${ID}
+  ask_user_${ID}:
+  MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "检测到 WinMacBar 正在运行，请先右键右下角托盘退出后再点击「重试」。" IDRETRY retry_wait_${ID}
+  Abort
+  retry_wait_${ID}:
+  StrCpy $1 0
+  Goto retry_stop_${ID}
   done_stop_${ID}:
 !macroend
 
@@ -49,7 +54,7 @@ Section "WinMacBar 主程序 (必需)" SecMain
   WriteUninstaller "$INSTDIR\Uninstall.exe"
 
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\WinMacBar" "DisplayName" "WinMacBar - macOS 风格顶部状态栏"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\WinMacBar" "DisplayVersion" "1.0.2"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\WinMacBar" "DisplayVersion" "1.0.3"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\WinMacBar" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\WinMacBar" "Publisher" "WinMacBar"
 

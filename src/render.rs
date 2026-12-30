@@ -516,7 +516,35 @@ pub mod win {
                 };
                 rx -= clock_w + 16.0;
 
-                // 2. Battery pill (only on laptops with battery)
+                // 2. Control Center icon (between Wi-Fi and Clock — opens Win11 Quick Settings Win+A)
+                if rx - 28.0 > lx {
+                    let cc_rect = D2D_RECT_F {
+                        left: rx - 24.0,
+                        top: 3.0,
+                        right: rx + 2.0,
+                        bottom: h - 3.0,
+                    };
+                    if state.hover == HoverZone::ControlCenter {
+                        rt.FillRoundedRectangle(
+                            &D2D1_ROUNDED_RECT {
+                                rect: cc_rect,
+                                radiusX: 6.0,
+                                radiusY: 6.0,
+                            },
+                            &hover_bg,
+                        );
+                    }
+                    draw_control_center_icon(rt, rx - 11.0, cy, &white);
+                    zones.control_center = RectF {
+                        left: cc_rect.left,
+                        top: cc_rect.top,
+                        right: cc_rect.right,
+                        bottom: cc_rect.bottom,
+                    };
+                    rx -= 30.0;
+                }
+
+                // 3. Battery pill (only on laptops with battery)
                 if state.config.show_battery && state.system.has_battery && rx - 52.0 > lx {
                     let bat_w = 42.0_f32;
                     let bat_rect = D2D_RECT_F {
@@ -713,10 +741,15 @@ pub mod win {
                         );
                         let (lyric_text, progress) =
                             state.media.current_lyric(state.config.lyric_offset_ms);
-                        let text_w = ctx
-                            .measure_text_width(&lyric_text, &ctx.fmt_lyric, avail_w - 36.0)
-                            .min(avail_w - 36.0);
-                        let pill_w = (text_w + 34.0).max(114.0).min(avail_w);
+                        // Lock constant control bar width during hover so Prev/Play/Next buttons NEVER shift when lyrics change (P1-05)
+                        let pill_w = if is_media_hover {
+                            124.0_f32.min(avail_w)
+                        } else {
+                            let text_w = ctx
+                                .measure_text_width(&lyric_text, &ctx.fmt_lyric, avail_w - 36.0)
+                                .min(avail_w - 36.0);
+                            (text_w + 34.0).max(114.0).min(avail_w)
+                        };
                         let pill_right = rx - 6.0;
                         let pill_left = (pill_right - pill_w).max(lx + 8.0);
                         let pill_rect = D2D_RECT_F {
@@ -1490,6 +1523,76 @@ pub mod win {
                 None,
             );
         }
+    }
+
+    unsafe fn draw_control_center_icon(
+        rt: &ID2D1HwndRenderTarget,
+        cx: f32,
+        cy: f32,
+        brush: &ID2D1SolidColorBrush,
+    ) {
+        // Two stacked macOS-style toggle pill switches
+        let w = 13.0_f32;
+        let h_pill = 5.4_f32;
+        let r = h_pill * 0.5;
+        let top_y = cy - 6.0;
+        let bot_y = cy + 0.8;
+
+        // Top switch (knob on right)
+        rt.DrawRoundedRectangle(
+            &D2D1_ROUNDED_RECT {
+                rect: D2D_RECT_F {
+                    left: cx - w * 0.5,
+                    top: top_y,
+                    right: cx + w * 0.5,
+                    bottom: top_y + h_pill,
+                },
+                radiusX: r,
+                radiusY: r,
+            },
+            brush,
+            1.2,
+            None,
+        );
+        rt.FillEllipse(
+            &D2D1_ELLIPSE {
+                point: D2D_POINT_2F {
+                    x: cx + w * 0.5 - r,
+                    y: top_y + r,
+                },
+                radiusX: 1.8,
+                radiusY: 1.8,
+            },
+            brush,
+        );
+
+        // Bottom switch (knob on left)
+        rt.DrawRoundedRectangle(
+            &D2D1_ROUNDED_RECT {
+                rect: D2D_RECT_F {
+                    left: cx - w * 0.5,
+                    top: bot_y,
+                    right: cx + w * 0.5,
+                    bottom: bot_y + h_pill,
+                },
+                radiusX: r,
+                radiusY: r,
+            },
+            brush,
+            1.2,
+            None,
+        );
+        rt.FillEllipse(
+            &D2D1_ELLIPSE {
+                point: D2D_POINT_2F {
+                    x: cx - w * 0.5 + r,
+                    y: bot_y + r,
+                },
+                radiusX: 1.8,
+                radiusY: 1.8,
+            },
+            brush,
+        );
     }
 
     unsafe fn draw_wifi_icon(

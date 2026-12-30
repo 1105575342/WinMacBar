@@ -57,8 +57,9 @@ mod win_main {
         GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        SendInput, TrackMouseEvent, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
-        TME_LEAVE, TRACKMOUSEEVENT, VIRTUAL_KEY, VK_LWIN, VK_N,
+        GetAsyncKeyState, SendInput, TrackMouseEvent, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT,
+        KEYEVENTF_KEYUP, TME_LEAVE, TRACKMOUSEEVENT, VIRTUAL_KEY, VK_A, VK_CONTROL, VK_LWIN,
+        VK_MENU, VK_N, VK_RWIN, VK_SHIFT,
     };
     use windows::Win32::UI::Shell::ShellExecuteW;
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -311,9 +312,13 @@ mod win_main {
             let user_hidden = rt.state.read().user_hidden;
             if reset_appbar {
                 rt.appbar.reset_after_explorer_restart();
+                // Clear potentially stale shell_fullscreen after Explorer restart (P0-03)
+                rt.state.write().shell_fullscreen = false;
             }
             if user_hidden {
                 rt.appbar.unregister();
+                // AppBar unregistered won't receive ABN_FULLSCREENAPP exit; clear stale flag (P0-03)
+                rt.state.write().shell_fullscreen = false;
             } else if renegotiate {
                 let h = rt.state.read().config.bar_height;
                 rt.geo = rt.appbar.negotiate_top(h);
@@ -569,14 +574,21 @@ mod win_main {
         }
     }
 
-    fn open_win11_calendar_flyout() {
-        // Trigger native Windows 11 Notification Center & Calendar via Win+N
+    fn send_win_chord(vk: VIRTUAL_KEY) {
         unsafe {
-            let make_key = |vk: VIRTUAL_KEY, up: bool| INPUT {
+            // Skip synthetic chord if user is physically holding any modifier key (P1-04)
+            let modifiers = [VK_LWIN, VK_RWIN, VK_CONTROL, VK_SHIFT, VK_MENU];
+            for m in modifiers {
+                if (GetAsyncKeyState(m.0 as i32) as u16 & 0x8000) != 0 {
+                    return;
+                }
+            }
+
+            let make_key = |code: VIRTUAL_KEY, up: bool| INPUT {
                 r#type: INPUT_KEYBOARD,
                 Anonymous: INPUT_0 {
                     ki: KEYBDINPUT {
-                        wVk: vk,
+                        wVk: code,
                         dwFlags: if up {
                             KEYEVENTF_KEYUP
                         } else {
@@ -588,12 +600,32 @@ mod win_main {
             };
             let inputs = [
                 make_key(VK_LWIN, false),
-                make_key(VK_N, false),
-                make_key(VK_N, true),
+                make_key(vk, false),
+                make_key(vk, true),
                 make_key(VK_LWIN, true),
             ];
-            let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+            let sz = std::mem::size_of::<INPUT>() as i32;
+            let sent = SendInput(&inputs, sz);
+            // Compensate key-up if partial injection occurred so Win key never sticks (P1-04)
+            if sent > 0 && sent < 4 {
+                let mut fix = Vec::new();
+                if sent >= 2 && sent < 3 {
+                    fix.push(make_key(vk, true));
+                }
+                fix.push(make_key(VK_LWIN, true));
+                let _ = SendInput(&fix, sz);
+            }
         }
+    }
+
+    fn open_win11_control_center() {
+        // Trigger native Windows 11 Quick Settings / Control Center via Win+A
+        send_win_chord(VK_A);
+    }
+
+    fn open_win11_calendar_flyout() {
+        // Trigger native Windows 11 Notification Center & Calendar via Win+N
+        send_win_chord(VK_N);
     }
 
     fn launch_clash_verge() {
@@ -741,9 +773,14 @@ mod win_main {
                             let fs = is_fullscreen_active(bar_hwnd, popup_hwnd);
                             let changed = with_rt(|rt| {
                                 let mut st = rt.state.write();
-                                let prev = st.poll_fullscreen;
+                                let prev_poll = st.poll_fullscreen;
+                                let prev_shell = st.shell_fullscreen;
                                 st.poll_fullscreen = fs;
-                                prev != fs
+                                // Self-heal stale shell_fullscreen if polling confirms primary monitor is NOT fullscreen (P0-03)
+                                if !fs && prev_shell {
+                                    st.shell_fullscreen = false;
+                                }
+                                prev_poll != fs || (prev_shell != st.shell_fullscreen)
                             })
                             .unwrap_or(false);
                             if changed {
@@ -779,6 +816,8 @@ mod win_main {
                             HoverZone::Clash
                         } else if st.hit_zones.wifi.contains(lx, ly) {
                             HoverZone::Wifi
+                        } else if st.hit_zones.control_center.contains(lx, ly) {
+                            HoverZone::ControlCenter
                         } else if st.hit_zones.clock.contains(lx, ly) {
                             HoverZone::Clock
                         } else {
@@ -845,13 +884,16 @@ mod win_main {
                         media_ctrl.send(MediaCommand::PrevTrack);
                     } else if zones.media_next.contains(lx, ly) {
                         media_ctrl.send(MediaCommand::NextTrack);
-                    } else if zones.media_play_pause.contains(lx, ly)
-                        || zones.lyrics.contains(lx, ly)
-                    {
+                    } else if zones.media_play_pause.contains(lx, ly) {
                         media_ctrl.send(MediaCommand::TogglePlayPause);
+                    } else if zones.lyrics.contains(lx, ly) {
+                        // In hover control mode, ignore clicks on gaps between buttons to avoid mis-clicks (P1-05)
                     } else if zones.wifi.contains(lx, ly) {
                         hide_clash_popup_safe();
                         open_win11_network_flyout();
+                    } else if zones.control_center.contains(lx, ly) {
+                        hide_clash_popup_safe();
+                        open_win11_control_center();
                     } else if zones.clock.contains(lx, ly) {
                         hide_clash_popup_safe();
                         open_win11_calendar_flyout();

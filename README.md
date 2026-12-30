@@ -1,4 +1,4 @@
-# WinMacBar v1.0.2 使用说明书
+# WinMacBar v1.0.3 使用说明书
 
 WinMacBar 是一款专为 **Windows 11 x64** 打造的轻量级 macOS 风格顶部状态栏，采用纯 Rust + Win32 + Direct2D/DirectWrite + Windows 11 原生 Acrylic 毛玻璃构建，单文件绿色运行、极低资源占用。
 
@@ -48,7 +48,10 @@ WinMacBar 是一款专为 **Windows 11 x64** 打造的轻量级 macOS 风格顶�
     - **连通性测试**：后台独立线程测速，不卡界面、不阻塞切节点
     - **切换速度视图**：一键在“Clash 代理流量”与“整机物理网卡”之间切换
     - 按 `Esc` 或点击菜单外部自动收起
-- **Wi-Fi / 日历时间（均可点击）**：点击 Wi-Fi 图标拉起 Windows 11 网络连接面板（`ms-availablenetworks:`）；点击中文日期时间触发 `Win+N` 拉起 Windows 11 原生日历与通知中心。
+- **Wi-Fi / 控制中心 / 日历时间（均可点击）**：
+  - 点击 **Wi-Fi 图标** 拉起 Windows 11 网络连接面板（`ms-availablenetworks:`）
+  - 点击 **双开关控制中心图标** 触发 `Win+A` 拉起 Windows 11 原生快速设置（Wi-Fi、蓝牙、音量、专注模式等）
+  - 点击 **中文日期时间** 触发 `Win+N` 拉起 Windows 11 原生日历与通知中心
 
 ### 4. 打游戏自动隐藏
 - 检测到主屏进入**独占全屏游戏（DX11/DX12/Vulkan）**、**无边框全屏游戏**或 **F11 全屏视频**时，状态栏自动降低层级并隐藏；切回桌面或退出游戏后自动恢复。
