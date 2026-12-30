@@ -1,4 +1,4 @@
-# WinMacBar v1.0.3 使用说明书
+# WinMacBar v1.0.4 使用说明书
 
 WinMacBar 是一款专为 **Windows 11 x64** 打造的轻量级 macOS 风格顶部状态栏，采用纯 Rust + Win32 + Direct2D/DirectWrite + Windows 11 原生 Acrylic 毛玻璃构建，单文件绿色运行、极低资源占用。
 
@@ -40,9 +40,10 @@ WinMacBar 是一款专为 **Windows 11 x64** 打造的轻量级 macOS 风格顶�
 - **Clash Verge 胶囊（未开自动隐藏）**：
   - 自动发现 Clash Verge Rev 默认 **Named Pipe (`\\.\pipe\verge-mihomo`)** 以及本地 HTTP 控制器（`clash-verge.yaml` / `verge.yaml` / `9097` / `9090`）。
   - 顶部双行紧凑显示实时上下行网速（`↑ / ↓`）；未启动 Clash 时会自动隐藏 Clash 胶囊，仅保留简洁的整机实时网速。
-  - **点击胶囊**弹出仿 macOS Shadowrocket 毛玻璃下拉菜单：
+  - **点击小狐狸胶囊**弹出仿 macOS Shadowrocket 毛玻璃下拉菜单：
     - **打开 Clash Verge**：快速拉起主界面
-    - **当前节点状态**：绿点显示已连接节点名
+    - **系统代理一键开关**：实时切换 Windows 系统代理（`ProxyEnable` + WinINet 广播刷新），顶部小狐狸图标随代理开/关实时在**亮橙色**与**灰色**间切换，且自动与 Clash Verge 主界面同步状态
+    - **当前节点状态**：显示已连接节点名与代理状态
     - **路由模式一键切换**：`规则模式` / `全局代理` / `直连模式`
     - **服务器节点列表**：支持鼠标滚轮翻页，点击任意节点立即切换，右侧显示节点延迟（ms）
     - **连通性测试**：后台独立线程测速，不卡界面、不阻塞切节点

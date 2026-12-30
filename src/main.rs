@@ -11,6 +11,7 @@ mod media;
 mod render;
 mod state;
 mod sysinfo;
+mod sysproxy;
 mod tray;
 
 #[cfg(windows)]
@@ -397,11 +398,11 @@ mod win_main {
             let y = rt.geo.y + rt.geo.h + (4.0 * scale).round() as i32;
             let avail_h_phys = (rt.geo.work_bottom - y - margin).max(180);
             let avail_h_dip = (avail_h_phys as f32 / scale).floor() as i32;
-            let max_rows_fit = ((avail_h_dip - 230) / 27).clamp(1, 8) as usize;
+            let max_rows_fit = ((avail_h_dip - 260) / 27).clamp(1, 8) as usize;
             st.popup_max_rows = max_rows_fit;
 
             let node_rows = st.clash.nodes.len().clamp(1, max_rows_fit) as i32;
-            let logical_h = 228 + node_rows * 27;
+            let logical_h = 258 + node_rows * 27;
             let phys_h = ((logical_h as f32) * scale).round().min(avail_h_phys as f32) as i32;
 
             let clash_right = st.hit_zones.clash.right;
@@ -1063,6 +1064,13 @@ mod win_main {
                         PopupAction::OpenClashVerge => {
                             hide_clash_popup_safe();
                             launch_clash_verge();
+                        }
+                        PopupAction::ToggleSystemProxy => {
+                            let _ = with_rt(|rt| {
+                                let mut st = rt.state.write();
+                                st.clash.system_proxy_enabled = !st.clash.system_proxy_enabled;
+                            });
+                            clash_ctrl.send(ClashCommand::ToggleSystemProxy);
                         }
                         PopupAction::SwitchMode(mode) => {
                             let _ = with_rt(|rt| rt.state.write().clash.mode = mode.clone());

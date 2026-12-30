@@ -29,6 +29,8 @@ pub struct ClashState {
     pub connected: bool,
     pub endpoint_desc: String,
     pub mode: String, // "rule", "global", "direct"
+    pub mixed_port: u16,
+    pub system_proxy_enabled: bool,
     pub active_group: String,
     pub current_node: String,
     pub nodes: Vec<ClashNode>,
@@ -37,6 +39,13 @@ pub struct ClashState {
     pub last_traffic_update: Option<Instant>,
     pub testing_delay: bool,
     pub status_hint: String,
+}
+
+impl ClashState {
+    /// True when Clash is actively routing proxy traffic (System Proxy ON and not Direct mode).
+    pub fn is_proxy_active(&self) -> bool {
+        self.connected && self.system_proxy_enabled && self.mode != "direct"
+    }
 }
 
 #[derive(Debug, Clone)]

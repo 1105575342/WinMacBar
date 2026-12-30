@@ -1,4 +1,5 @@
 use crate::state::{AppState, ClashNode};
+use crate::sysproxy;
 use parking_lot::RwLock;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -15,6 +16,7 @@ pub enum ClashCommand {
     RefreshNow,
     SwitchMode(String),
     SwitchNode { group: String, node: String },
+    ToggleSystemProxy,
     TestAllDelays,
 }
 
@@ -442,10 +444,12 @@ fn poll_clash_state(
     preferred_group: &str,
     state: &Arc<RwLock<AppState>>,
 ) {
-    // 1. /configs for routing mode (preserve previous mode if call fails — M23)
+    // 1. /configs for routing mode & mixed-port (preserve previous mode if call fails — M23)
     let prev_mode = state.read().clash.mode.clone();
-    let mode = request_json(agent, ep, "GET", "/configs", None)
-        .and_then(|(s, v)| if (200..300).contains(&s) { v } else { None })
+    let cfg_val = request_json(agent, ep, "GET", "/configs", None)
+        .and_then(|(s, v)| if (200..300).contains(&s) { v } else { None });
+    let mode = cfg_val
+        .as_ref()
         .and_then(|v| v["mode"].as_str().map(|s| s.to_lowercase()))
         .unwrap_or_else(|| {
             if prev_mode.is_empty() {
@@ -454,6 +458,13 @@ fn poll_clash_state(
                 prev_mode
             }
         });
+    let mixed_port = cfg_val
+        .as_ref()
+        .and_then(|v| v["mixed-port"].as_u64().or_else(|| v["port"].as_u64()))
+        .filter(|&p| p > 0 && p <= 65535)
+        .map(|p| p as u16)
+        .unwrap_or(7897);
+    let sys_proxy_on = sysproxy::is_enabled();
 
     // 2. /proxies for active group & nodes
     let Some((status, Some(proxies_json))) = request_json(agent, ep, "GET", "/proxies", None)
@@ -506,6 +517,8 @@ fn poll_clash_state(
     st.clash.connected = true;
     st.clash.endpoint_desc = ep.desc();
     st.clash.mode = mode;
+    st.clash.mixed_port = mixed_port;
+    st.clash.system_proxy_enabled = sys_proxy_on;
     st.clash.active_group = group_name.unwrap_or_else(|| "PROXY".to_string());
     st.clash.current_node = if current_node.is_empty() {
         "未选择".to_string()
@@ -613,6 +626,23 @@ fn handle_command(
             } else {
                 "切换节点失败".to_string()
             };
+        }
+        ClashCommand::ToggleSystemProxy => {
+            let (cur, port) = {
+                let st = state.read();
+                (st.clash.system_proxy_enabled, st.clash.mixed_port)
+            };
+            let next = !cur;
+            if sysproxy::set_enabled(next, port) {
+                let verified = sysproxy::is_enabled();
+                let mut st = state.write();
+                st.clash.system_proxy_enabled = verified;
+                st.clash.status_hint = if verified {
+                    "系统代理已开启".to_string()
+                } else {
+                    "系统代理已关闭".to_string()
+                };
+            }
         }
         ClashCommand::TestAllDelays => {
             // Run delay test in its own background thread so mode/node commands are NEVER blocked (M24)

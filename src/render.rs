@@ -8,8 +8,8 @@ pub mod win {
     use windows::core::{Interface, PCWSTR};
     use windows::Win32::Foundation::HWND;
     use windows::Win32::Graphics::Direct2D::Common::{
-        D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_POINT_2F, D2D_RECT_F,
-        D2D_SIZE_U,
+        D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED,
+        D2D1_FIGURE_END_CLOSED, D2D1_PIXEL_FORMAT, D2D_POINT_2F, D2D_RECT_F, D2D_SIZE_U,
     };
     use windows::Win32::Graphics::Direct2D::{
         D2D1CreateFactory, ID2D1Brush, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1SolidColorBrush,
@@ -650,22 +650,22 @@ pub mod win {
                     );
 
                     let icon_cx = cap_rect.left + 14.0;
-                    rt.FillEllipse(
-                        &D2D1_ELLIPSE {
-                            point: D2D_POINT_2F { x: icon_cx, y: cy },
-                            radiusX: 7.5,
-                            radiusY: 7.5,
-                        },
-                        &white,
-                    );
-                    rt.FillEllipse(
-                        &D2D1_ELLIPSE {
-                            point: D2D_POINT_2F { x: icon_cx, y: cy },
-                            radiusX: 3.2,
-                            radiusY: 3.2,
-                        },
-                        &emerald,
-                    );
+                    let fox_active = state.clash.is_proxy_active();
+                    let fox_color = if fox_active {
+                        rgba(249, 115, 22, 1.0) // Vibrant Clash Fox Orange when proxy ON
+                    } else {
+                        rgba(148, 163, 184, 0.72) // Muted gray when proxy OFF / Direct
+                    };
+                    if let Ok(fox_brush) = rt.CreateSolidColorBrush(&fox_color, None) {
+                        draw_clash_fox_icon(
+                            &ctx.factory,
+                            rt,
+                            icon_cx,
+                            cy,
+                            &fox_brush,
+                            if fox_active { &white } else { &white_soft },
+                        );
+                    }
 
                     draw_text(
                         rt,
@@ -894,6 +894,7 @@ pub mod win {
     #[derive(Debug, Clone)]
     pub enum PopupAction {
         OpenClashVerge,
+        ToggleSystemProxy,
         SwitchMode(String),
         SwitchNode { group: String, node: String },
         TestDelays,
@@ -1042,7 +1043,8 @@ pub mod win {
                 });
                 y += 30.0;
 
-                // Row 2: Connected status
+                // Row 2: Connected status (dot color reflects active proxy state)
+                let proxy_active = state.clash.is_proxy_active();
                 rt.FillEllipse(
                     &D2D1_ELLIPSE {
                         point: D2D_POINT_2F {
@@ -1052,9 +1054,15 @@ pub mod win {
                         radiusX: 4.0,
                         radiusY: 4.0,
                     },
-                    &emerald,
+                    if proxy_active { &emerald } else { &muted },
                 );
-                let conn_txt = format!("已连接: {}", state.clash.current_node);
+                let conn_txt = if proxy_active {
+                    format!("已连接: {}", state.clash.current_node)
+                } else if !state.clash.system_proxy_enabled {
+                    format!("代理已关 · {}", state.clash.current_node)
+                } else {
+                    format!("直连中 · {}", state.clash.current_node)
+                };
                 draw_text(
                     rt,
                     &conn_txt,
@@ -1065,9 +1073,82 @@ pub mod win {
                         right: w - pad - 6.0,
                         bottom: y + 24.0,
                     },
+                    if proxy_active { &white } else { &muted },
+                );
+                y += 26.0;
+
+                // Row 2.5: System Proxy Toggle Switch
+                let r_sysproxy = RectF {
+                    left: pad,
+                    top: y,
+                    right: w - pad,
+                    bottom: y + 28.0,
+                };
+                if is_hovered(r_sysproxy) {
+                    fill_rrect(rt, r_sysproxy, 6.0, &hover_bg);
+                }
+                let sp_label = if state.clash.system_proxy_enabled {
+                    "系统代理：已开启"
+                } else {
+                    "系统代理：已关闭"
+                };
+                draw_text(
+                    rt,
+                    sp_label,
+                    &ctx.fmt_popup_bold,
+                    D2D_RECT_F {
+                        left: r_sysproxy.left + 8.0,
+                        top: r_sysproxy.top,
+                        right: r_sysproxy.right - 46.0,
+                        bottom: r_sysproxy.bottom,
+                    },
+                    if state.clash.system_proxy_enabled {
+                        &white
+                    } else {
+                        &muted
+                    },
+                );
+                // macOS-style pill toggle switch on the right
+                let sw_w = 32.0_f32;
+                let sw_h = 17.0_f32;
+                let sw_left = r_sysproxy.right - sw_w - 8.0;
+                let sw_top = r_sysproxy.top + (28.0 - sw_h) * 0.5;
+                fill_rrect(
+                    rt,
+                    RectF {
+                        left: sw_left,
+                        top: sw_top,
+                        right: sw_left + sw_w,
+                        bottom: sw_top + sw_h,
+                    },
+                    sw_h * 0.5,
+                    if state.clash.system_proxy_enabled {
+                        &emerald
+                    } else {
+                        &pill_bg
+                    },
+                );
+                let knob_cx = if state.clash.system_proxy_enabled {
+                    sw_left + sw_w - sw_h * 0.5
+                } else {
+                    sw_left + sw_h * 0.5
+                };
+                rt.FillEllipse(
+                    &D2D1_ELLIPSE {
+                        point: D2D_POINT_2F {
+                            x: knob_cx,
+                            y: sw_top + sw_h * 0.5,
+                        },
+                        radiusX: 6.5,
+                        radiusY: 6.5,
+                    },
                     &white,
                 );
-                y += 28.0;
+                next_hits.push(PopupHit {
+                    rect: r_sysproxy,
+                    action: PopupAction::ToggleSystemProxy,
+                });
+                y += 30.0;
 
                 draw_divider(rt, pad, w - pad, y, &divider);
                 y += 8.0;
@@ -1523,6 +1604,63 @@ pub mod win {
                 None,
             );
         }
+    }
+
+    /// Draws a crisp geometric Clash Fox head icon using Direct2D PathGeometry.
+    unsafe fn draw_clash_fox_icon(
+        factory: &ID2D1Factory,
+        rt: &ID2D1HwndRenderTarget,
+        cx: f32,
+        cy: f32,
+        fox_brush: &ID2D1SolidColorBrush,
+        accent_brush: &ID2D1SolidColorBrush,
+    ) {
+        if let Ok(geom) = factory.CreatePathGeometry() {
+            if let Ok(sink) = geom.Open() {
+                // Stylized fox head with pointed ears & chin
+                sink.BeginFigure(
+                    D2D_POINT_2F { x: cx - 6.2, y: cy - 6.8 }, // Left ear tip
+                    D2D1_FIGURE_BEGIN_FILLED,
+                );
+                sink.AddLines(&[
+                    D2D_POINT_2F { x: cx - 2.4, y: cy - 3.6 }, // Left ear inner
+                    D2D_POINT_2F { x: cx + 2.4, y: cy - 3.6 }, // Right ear inner
+                    D2D_POINT_2F { x: cx + 6.2, y: cy - 6.8 }, // Right ear tip
+                    D2D_POINT_2F { x: cx + 7.2, y: cy + 0.6 }, // Right cheek
+                    D2D_POINT_2F { x: cx, y: cy + 7.2 },       // Chin / nose tip
+                    D2D_POINT_2F { x: cx - 7.2, y: cy + 0.6 }, // Left cheek
+                ]);
+                sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+                if sink.Close().is_ok() {
+                    rt.FillGeometry(&geom, fox_brush, None);
+                }
+            }
+        }
+        // Bright inner fox eyes & nose dot for crisp readability at 16px
+        rt.FillEllipse(
+            &D2D1_ELLIPSE {
+                point: D2D_POINT_2F { x: cx - 2.5, y: cy + 0.3 },
+                radiusX: 1.1,
+                radiusY: 1.1,
+            },
+            accent_brush,
+        );
+        rt.FillEllipse(
+            &D2D1_ELLIPSE {
+                point: D2D_POINT_2F { x: cx + 2.5, y: cy + 0.3 },
+                radiusX: 1.1,
+                radiusY: 1.1,
+            },
+            accent_brush,
+        );
+        rt.FillEllipse(
+            &D2D1_ELLIPSE {
+                point: D2D_POINT_2F { x: cx, y: cy + 4.4 },
+                radiusX: 1.2,
+                radiusY: 1.0,
+            },
+            accent_brush,
+        );
     }
 
     unsafe fn draw_control_center_icon(
