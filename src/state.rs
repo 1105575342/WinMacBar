@@ -159,7 +159,11 @@ pub enum HoverZone {
     None,
     Logo,
     Lyrics,
+    MediaPrev,
+    MediaPlayPause,
+    MediaNext,
     Clash,
+    Wifi,
     Clock,
 }
 
@@ -184,7 +188,11 @@ impl RectF {
 pub struct HitZones {
     pub logo: RectF,
     pub lyrics: RectF,
+    pub media_prev: RectF,
+    pub media_play_pause: RectF,
+    pub media_next: RectF,
     pub clash: RectF,
+    pub wifi: RectF,
     pub clock: RectF,
 }
 

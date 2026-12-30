@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 pub enum MediaCommand {
     TogglePlayPause,
     NextTrack,
+    PrevTrack,
 }
 
 #[derive(Clone)]
@@ -75,6 +76,9 @@ fn win_media_loop(state: Arc<RwLock<AppState>>, rx: Receiver<MediaCommand>) {
                     }
                     MediaCommand::NextTrack => {
                         let _ = sess.TrySkipNextAsync();
+                    }
+                    MediaCommand::PrevTrack => {
+                        let _ = sess.TrySkipPreviousAsync();
                     }
                 }
             }

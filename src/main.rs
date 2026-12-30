@@ -57,7 +57,8 @@ mod win_main {
         GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
+        SendInput, TrackMouseEvent, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
+        TME_LEAVE, TRACKMOUSEEVENT, VIRTUAL_KEY, VK_LWIN, VK_N,
     };
     use windows::Win32::UI::Shell::ShellExecuteW;
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -553,6 +554,48 @@ mod win_main {
         }
     }
 
+    fn open_win11_network_flyout() {
+        let verb = to_wide("open");
+        let uri = to_wide("ms-availablenetworks:");
+        unsafe {
+            ShellExecuteW(
+                None,
+                PCWSTR(verb.as_ptr()),
+                PCWSTR(uri.as_ptr()),
+                PCWSTR::null(),
+                PCWSTR::null(),
+                SW_SHOWNORMAL,
+            );
+        }
+    }
+
+    fn open_win11_calendar_flyout() {
+        // Trigger native Windows 11 Notification Center & Calendar via Win+N
+        unsafe {
+            let make_key = |vk: VIRTUAL_KEY, up: bool| INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wVk: vk,
+                        dwFlags: if up {
+                            KEYEVENTF_KEYUP
+                        } else {
+                            Default::default()
+                        },
+                        ..Default::default()
+                    },
+                },
+            };
+            let inputs = [
+                make_key(VK_LWIN, false),
+                make_key(VK_N, false),
+                make_key(VK_N, true),
+                make_key(VK_LWIN, true),
+            ];
+            let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+        }
+    }
+
     fn launch_clash_verge() {
         let candidates = [
             std::env::var("LOCALAPPDATA")
@@ -724,10 +767,18 @@ mod win_main {
                         let st = rt.state.read();
                         if st.hit_zones.logo.contains(lx, ly) {
                             HoverZone::Logo
-                        } else if st.hit_zones.clash.contains(lx, ly) {
-                            HoverZone::Clash
+                        } else if st.hit_zones.media_prev.contains(lx, ly) {
+                            HoverZone::MediaPrev
+                        } else if st.hit_zones.media_play_pause.contains(lx, ly) {
+                            HoverZone::MediaPlayPause
+                        } else if st.hit_zones.media_next.contains(lx, ly) {
+                            HoverZone::MediaNext
                         } else if st.hit_zones.lyrics.contains(lx, ly) {
                             HoverZone::Lyrics
+                        } else if st.hit_zones.clash.contains(lx, ly) {
+                            HoverZone::Clash
+                        } else if st.hit_zones.wifi.contains(lx, ly) {
+                            HoverZone::Wifi
                         } else if st.hit_zones.clock.contains(lx, ly) {
                             HoverZone::Clock
                         } else {
@@ -790,9 +841,22 @@ mod win_main {
                 if let Some((zones, menu_pos, media_ctrl)) = hit {
                     if zones.clash.contains(lx, ly) {
                         toggle_clash_popup_safe();
-                    } else if zones.lyrics.contains(lx, ly) {
+                    } else if zones.media_prev.contains(lx, ly) {
+                        media_ctrl.send(MediaCommand::PrevTrack);
+                    } else if zones.media_next.contains(lx, ly) {
+                        media_ctrl.send(MediaCommand::NextTrack);
+                    } else if zones.media_play_pause.contains(lx, ly)
+                        || zones.lyrics.contains(lx, ly)
+                    {
                         media_ctrl.send(MediaCommand::TogglePlayPause);
+                    } else if zones.wifi.contains(lx, ly) {
+                        hide_clash_popup_safe();
+                        open_win11_network_flyout();
+                    } else if zones.clock.contains(lx, ly) {
+                        hide_clash_popup_safe();
+                        open_win11_calendar_flyout();
                     } else if zones.logo.contains(lx, ly) {
+                        hide_clash_popup_safe();
                         show_and_handle_context_menu_safe(Some(menu_pos), true);
                     } else {
                         hide_clash_popup_safe();

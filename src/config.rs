@@ -56,9 +56,9 @@ impl Default for AppConfig {
             clash_group: String::new(),
             speed_source: SpeedSource::System,
             qq_music_only: true,
-            show_cpu_mem: true,
+            show_cpu_mem: false,
             show_active_app: true,
-            show_battery: true,
+            show_battery: false,
             auto_hide_fullscreen: true,
             lyric_offset_ms: 0,
         }

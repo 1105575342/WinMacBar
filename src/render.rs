@@ -560,16 +560,38 @@ pub mod win {
                     rx -= bat_w + 10.0;
                 }
 
-                // 3. Wi-Fi / Network vector icon
+                // 3. Wi-Fi / Network vector icon (clickable -> opens Win11 network flyout)
                 if rx - 28.0 > lx {
-                    let wifi_cx = rx - 10.0;
+                    let wifi_rect = D2D_RECT_F {
+                        left: rx - 24.0,
+                        top: 3.0,
+                        right: rx + 2.0,
+                        bottom: h - 3.0,
+                    };
+                    if state.hover == HoverZone::Wifi {
+                        rt.FillRoundedRectangle(
+                            &D2D1_ROUNDED_RECT {
+                                rect: wifi_rect,
+                                radiusX: 6.0,
+                                radiusY: 6.0,
+                            },
+                            &hover_bg,
+                        );
+                    }
+                    let wifi_cx = rx - 11.0;
                     let wifi_brush = if state.system.net_connected {
                         &white
                     } else {
                         &white_soft
                     };
                     draw_wifi_icon(rt, wifi_cx, cy + 4.0, wifi_brush);
-                    rx -= 28.0;
+                    zones.wifi = RectF {
+                        left: wifi_rect.left,
+                        top: wifi_rect.top,
+                        right: wifi_rect.right,
+                        bottom: wifi_rect.bottom,
+                    };
+                    rx -= 30.0;
                 }
 
                 // 4. Clash Verge Capsule + Real-time Dual-Line Speed
@@ -678,16 +700,23 @@ pub mod win {
                     rx -= spd_w + 12.0;
                 }
 
-                // ---------------- QQ MUSIC LYRICS ZONE (ONLY WHEN VISIBLE) ----------------
+                // ---------------- QQ MUSIC LYRICS / HOVER CONTROLS ZONE (ONLY WHEN VISIBLE) ----------------
                 if state.media.visible {
                     let avail_w = (rx - lx - 16.0).clamp(0.0, 380.0);
-                    if avail_w > 90.0 {
+                    if avail_w > 96.0 {
+                        let is_media_hover = matches!(
+                            state.hover,
+                            HoverZone::Lyrics
+                                | HoverZone::MediaPrev
+                                | HoverZone::MediaPlayPause
+                                | HoverZone::MediaNext
+                        );
                         let (lyric_text, progress) =
                             state.media.current_lyric(state.config.lyric_offset_ms);
                         let text_w = ctx
                             .measure_text_width(&lyric_text, &ctx.fmt_lyric, avail_w - 36.0)
                             .min(avail_w - 36.0);
-                        let pill_w = (text_w + 34.0).min(avail_w);
+                        let pill_w = (text_w + 34.0).max(114.0).min(avail_w);
                         let pill_right = rx - 6.0;
                         let pill_left = (pill_right - pill_w).max(lx + 8.0);
                         let pill_rect = D2D_RECT_F {
@@ -697,41 +726,93 @@ pub mod win {
                             bottom: h - 3.0,
                         };
 
-                        if state.hover == HoverZone::Lyrics {
+                        if is_media_hover {
+                            // Hover mode: show crisp Prev / Play-Pause / Next controls like macOS!
                             rt.FillRoundedRectangle(
                                 &D2D1_ROUNDED_RECT {
                                     rect: pill_rect,
                                     radiusX: 10.0,
                                     radiusY: 10.0,
                                 },
-                                &hover_bg,
+                                &pill_bg,
                             );
+
+                            let btn_w = 28.0_f32;
+                            let total_ctrl_w = btn_w * 3.0 + 4.0;
+                            let start_x = ((pill_left + pill_right - 22.0) * 0.5
+                                - total_ctrl_w * 0.5)
+                                .max(pill_left + 4.0);
+
+                            let r_prev = RectF {
+                                left: start_x,
+                                top: pill_rect.top + 1.0,
+                                right: start_x + btn_w,
+                                bottom: pill_rect.bottom - 1.0,
+                            };
+                            let r_play = RectF {
+                                left: start_x + btn_w + 2.0,
+                                top: pill_rect.top + 1.0,
+                                right: start_x + btn_w * 2.0 + 2.0,
+                                bottom: pill_rect.bottom - 1.0,
+                            };
+                            let r_next = RectF {
+                                left: start_x + btn_w * 2.0 + 4.0,
+                                top: pill_rect.top + 1.0,
+                                right: start_x + btn_w * 3.0 + 4.0,
+                                bottom: pill_rect.bottom - 1.0,
+                            };
+
+                            if state.hover == HoverZone::MediaPrev {
+                                fill_rrect(rt, r_prev, 6.0, &hover_bg);
+                            }
+                            if state.hover == HoverZone::MediaPlayPause {
+                                fill_rrect(rt, r_play, 6.0, &hover_bg);
+                            }
+                            if state.hover == HoverZone::MediaNext {
+                                fill_rrect(rt, r_next, 6.0, &hover_bg);
+                            }
+
+                            draw_prev_icon(rt, (r_prev.left + r_prev.right) * 0.5, cy, &white);
+                            draw_play_pause_icon(
+                                rt,
+                                (r_play.left + r_play.right) * 0.5,
+                                cy,
+                                state.media.is_playing,
+                                &white,
+                            );
+                            draw_next_icon(rt, (r_next.left + r_next.right) * 0.5, cy, &white);
+
+                            zones.media_prev = r_prev;
+                            zones.media_play_pause = r_play;
+                            zones.media_next = r_next;
+                        } else {
+                            // Normal mode: emerald karaoke scrolling lyrics
+                            let text_rect = D2D_RECT_F {
+                                left: pill_left + 8.0,
+                                top: 0.0,
+                                right: pill_right - 24.0,
+                                bottom: h,
+                            };
+                            draw_text(rt, &lyric_text, &ctx.fmt_lyric, text_rect, &white_soft);
+
+                            if progress > 0.01 {
+                                let clip_right = text_rect.left
+                                    + (text_rect.right - text_rect.left) * progress;
+                                rt.PushAxisAlignedClip(
+                                    &D2D_RECT_F {
+                                        left: text_rect.left,
+                                        top: text_rect.top,
+                                        right: clip_right,
+                                        bottom: text_rect.bottom,
+                                    },
+                                    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                                );
+                                draw_text(rt, &lyric_text, &ctx.fmt_lyric, text_rect, &emerald);
+                                rt.PopAxisAlignedClip();
+                            }
                         }
 
-                        let text_rect = D2D_RECT_F {
-                            left: pill_left + 8.0,
-                            top: 0.0,
-                            right: pill_right - 24.0,
-                            bottom: h,
-                        };
-                        draw_text(rt, &lyric_text, &ctx.fmt_lyric, text_rect, &white_soft);
-
-                        if progress > 0.01 {
-                            let clip_right =
-                                text_rect.left + (text_rect.right - text_rect.left) * progress;
-                            rt.PushAxisAlignedClip(
-                                &D2D_RECT_F {
-                                    left: text_rect.left,
-                                    top: text_rect.top,
-                                    right: clip_right,
-                                    bottom: text_rect.bottom,
-                                },
-                                D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-                            );
-                            draw_text(rt, &lyric_text, &ctx.fmt_lyric, text_rect, &emerald);
-                            rt.PopAxisAlignedClip();
-                        }
-
+                        // QQ Music note badge on the right
                         let note_cx = pill_right - 12.0;
                         rt.FillEllipse(
                             &D2D1_ELLIPSE {
@@ -1286,6 +1367,127 @@ pub mod win {
                 &brush_base,
                 D2D1_DRAW_TEXT_OPTIONS_CLIP,
                 windows::Win32::Graphics::DirectWrite::DWRITE_MEASURING_MODE_NATURAL,
+            );
+        }
+    }
+
+    unsafe fn draw_prev_icon(
+        rt: &ID2D1HwndRenderTarget,
+        cx: f32,
+        cy: f32,
+        brush: &ID2D1SolidColorBrush,
+    ) {
+        // Vertical bar on left + left-pointing triangle outline (matching macOS style)
+        rt.DrawLine(
+            D2D_POINT_2F { x: cx - 5.0, y: cy - 5.0 },
+            D2D_POINT_2F { x: cx - 5.0, y: cy + 5.0 },
+            brush,
+            1.6,
+            None,
+        );
+        rt.DrawLine(
+            D2D_POINT_2F { x: cx + 4.5, y: cy - 5.0 },
+            D2D_POINT_2F { x: cx - 3.5, y: cy },
+            brush,
+            1.6,
+            None,
+        );
+        rt.DrawLine(
+            D2D_POINT_2F { x: cx - 3.5, y: cy },
+            D2D_POINT_2F { x: cx + 4.5, y: cy + 5.0 },
+            brush,
+            1.6,
+            None,
+        );
+        rt.DrawLine(
+            D2D_POINT_2F { x: cx + 4.5, y: cy - 5.0 },
+            D2D_POINT_2F { x: cx + 4.5, y: cy + 5.0 },
+            brush,
+            1.6,
+            None,
+        );
+    }
+
+    unsafe fn draw_next_icon(
+        rt: &ID2D1HwndRenderTarget,
+        cx: f32,
+        cy: f32,
+        brush: &ID2D1SolidColorBrush,
+    ) {
+        // Right-pointing triangle outline + vertical bar on right
+        rt.DrawLine(
+            D2D_POINT_2F { x: cx - 4.5, y: cy - 5.0 },
+            D2D_POINT_2F { x: cx + 3.5, y: cy },
+            brush,
+            1.6,
+            None,
+        );
+        rt.DrawLine(
+            D2D_POINT_2F { x: cx + 3.5, y: cy },
+            D2D_POINT_2F { x: cx - 4.5, y: cy + 5.0 },
+            brush,
+            1.6,
+            None,
+        );
+        rt.DrawLine(
+            D2D_POINT_2F { x: cx - 4.5, y: cy - 5.0 },
+            D2D_POINT_2F { x: cx - 4.5, y: cy + 5.0 },
+            brush,
+            1.6,
+            None,
+        );
+        rt.DrawLine(
+            D2D_POINT_2F { x: cx + 5.0, y: cy - 5.0 },
+            D2D_POINT_2F { x: cx + 5.0, y: cy + 5.0 },
+            brush,
+            1.6,
+            None,
+        );
+    }
+
+    unsafe fn draw_play_pause_icon(
+        rt: &ID2D1HwndRenderTarget,
+        cx: f32,
+        cy: f32,
+        is_playing: bool,
+        brush: &ID2D1SolidColorBrush,
+    ) {
+        if is_playing {
+            rt.DrawLine(
+                D2D_POINT_2F { x: cx - 3.0, y: cy - 5.5 },
+                D2D_POINT_2F { x: cx - 3.0, y: cy + 5.5 },
+                brush,
+                2.0,
+                None,
+            );
+            rt.DrawLine(
+                D2D_POINT_2F { x: cx + 3.0, y: cy - 5.5 },
+                D2D_POINT_2F { x: cx + 3.0, y: cy + 5.5 },
+                brush,
+                2.0,
+                None,
+            );
+        } else {
+            rt.DrawLine(
+                D2D_POINT_2F { x: cx - 3.5, y: cy - 5.5 },
+                D2D_POINT_2F { x: cx + 5.0, y: cy },
+                brush,
+                1.7,
+                None,
+            );
+            rt.DrawLine(
+                D2D_POINT_2F { x: cx + 5.0, y: cy },
+                D2D_POINT_2F { x: cx - 3.5, y: cy + 5.5 },
+                brush,
+                1.7,
+                None,
+            );
+            rt.DrawLine(
+                D2D_POINT_2F { x: cx - 3.5, y: cy - 5.5 },
+                D2D_POINT_2F { x: cx - 3.5, y: cy + 5.5 },
+                brush,
+                1.7,
+                None,
             );
         }
     }
