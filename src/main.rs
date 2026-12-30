@@ -158,6 +158,11 @@ mod win_main {
             spawn_sysinfo_worker(state.clone());
             let clash_ctrl = spawn_clash_worker(state.clone());
             let media_ctrl = spawn_media_worker(state.clone());
+            // Zero-CPU kernel event trigger for Windows System Proxy changes
+            let st_proxy = state.clone();
+            crate::sysproxy::watch_changes(move |enabled| {
+                st_proxy.write().clash.system_proxy_enabled = enabled;
+            });
 
             let Ok(hmod) = GetModuleHandleW(None) else {
                 return;
@@ -448,11 +453,17 @@ mod win_main {
     }
 
     fn hide_clash_popup_safe() {
-        let hwnds = with_rt(|rt| {
+        let info = with_rt(|rt| {
+            let was_open = rt.state.read().clash_popup_open;
             rt.state.write().clash_popup_open = false;
-            (rt.bar_hwnd, rt.popup_hwnd)
+            (rt.bar_hwnd, rt.popup_hwnd, was_open, rt.clash_ctrl.clone())
         });
-        if let Some((bar_hwnd, popup_hwnd)) = hwnds {
+        if let Some((bar_hwnd, popup_hwnd, was_open, clash_ctrl)) = info {
+            if was_open {
+                let enabled = crate::sysproxy::is_enabled();
+                let _ = with_rt(|rt| rt.state.write().clash.system_proxy_enabled = enabled);
+                clash_ctrl.send(ClashCommand::RefreshNow);
+            }
             unsafe {
                 if IsWindowVisible(popup_hwnd).as_bool() {
                     let _ = ShowWindow(popup_hwnd, SW_HIDE);

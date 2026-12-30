@@ -7,8 +7,9 @@ mod imp {
         InternetSetOptionW, INTERNET_OPTION_REFRESH, INTERNET_OPTION_SETTINGS_CHANGED,
     };
     use windows::Win32::System::Registry::{
-        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER,
-        KEY_READ, KEY_WRITE, REG_DWORD, REG_SZ,
+        RegCloseKey, RegNotifyChangeKeyValue, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
+        HKEY, HKEY_CURRENT_USER, KEY_NOTIFY, KEY_READ, KEY_WRITE, REG_DWORD,
+        REG_NOTIFY_CHANGE_LAST_SET, REG_SZ,
     };
 
     const INET_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Internet Settings";
@@ -122,6 +123,48 @@ mod imp {
             ok
         }
     }
+
+    /// Zero-CPU kernel event trigger: blocks inside Windows kernel until `Internet Settings`
+    /// changes (e.g. Clash Verge or Windows Settings toggles System Proxy), then updates state immediately.
+    pub fn watch_changes(on_change: impl Fn(bool) + Send + 'static) {
+        std::thread::spawn(move || unsafe {
+            let subkey = to_wide(INET_KEY);
+            loop {
+                let mut hkey = HKEY::default();
+                if RegOpenKeyExW(
+                    HKEY_CURRENT_USER,
+                    PCWSTR(subkey.as_ptr()),
+                    0,
+                    KEY_NOTIFY | KEY_READ,
+                    &mut hkey,
+                )
+                .is_err()
+                {
+                    std::thread::sleep(std::time::Duration::from_secs(10));
+                    continue;
+                }
+
+                // Initial sync
+                on_change(is_enabled());
+
+                // Sleep at 0% CPU until registry value changes
+                while RegNotifyChangeKeyValue(
+                    hkey,
+                    false,
+                    REG_NOTIFY_CHANGE_LAST_SET,
+                    None,
+                    false,
+                )
+                .is_ok()
+                {
+                    on_change(is_enabled());
+                }
+
+                let _ = RegCloseKey(hkey);
+                std::thread::sleep(std::time::Duration::from_secs(2));
+            }
+        });
+    }
 }
 
 #[cfg(not(windows))]
@@ -132,6 +175,7 @@ mod imp {
     pub fn set_enabled(_enable: bool, _mixed_port: u16) -> bool {
         false
     }
+    pub fn watch_changes(_on_change: impl Fn(bool) + Send + 'static) {}
 }
 
-pub use imp::{is_enabled, set_enabled};
+pub use imp::{is_enabled, set_enabled, watch_changes};

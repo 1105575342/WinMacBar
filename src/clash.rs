@@ -377,7 +377,13 @@ fn meta_loop(
     let mut ep_gen: u64 = 0;
 
     loop {
-        let pending_cmd = match rx.recv_timeout(Duration::from_secs(3)) {
+        // Adaptive poll: 2s only while Clash popup is open; 15s ultra-low-overhead heartbeat when closed!
+        let poll_interval = if state.read().clash_popup_open {
+            Duration::from_secs(2)
+        } else {
+            Duration::from_secs(15)
+        };
+        let pending_cmd = match rx.recv_timeout(poll_interval) {
             Ok(cmd) => Some(cmd),
             Err(mpsc::RecvTimeoutError::Timeout) => None,
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -464,7 +470,6 @@ fn poll_clash_state(
         .filter(|&p| p > 0 && p <= 65535)
         .map(|p| p as u16)
         .unwrap_or(7897);
-    let sys_proxy_on = sysproxy::is_enabled();
 
     // 2. /proxies for active group & nodes
     let Some((status, Some(proxies_json))) = request_json(agent, ep, "GET", "/proxies", None)
@@ -518,7 +523,6 @@ fn poll_clash_state(
     st.clash.endpoint_desc = ep.desc();
     st.clash.mode = mode;
     st.clash.mixed_port = mixed_port;
-    st.clash.system_proxy_enabled = sys_proxy_on;
     st.clash.active_group = group_name.unwrap_or_else(|| "PROXY".to_string());
     st.clash.current_node = if current_node.is_empty() {
         "未选择".to_string()
