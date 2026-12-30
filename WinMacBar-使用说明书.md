@@ -1,4 +1,4 @@
-# WinMacBar v1.1.0 使用说明书
+# WinMacBar v1.1.1 使用说明书
 
 WinMacBar 是一款专为 **Windows 11 x64** 打造的轻量级 macOS 风格顶部状态栏，采用纯 Rust + Win32 + Direct2D/DirectWrite + Windows 11 原生 Acrylic 毛玻璃构建，单文件绿色运行、极低资源占用。
 

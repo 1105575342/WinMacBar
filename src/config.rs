@@ -15,10 +15,19 @@ impl Default for SpeedSource {
     }
 }
 
+pub const CURRENT_CONFIG_VERSION: u32 = 2;
+
+fn default_legacy_version() -> u32 {
+    0
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
-    /// Status bar height in logical pixels (96 DPI). Clamped to 24..=64. Default: 32.
+    /// Internal schema version for seamless automatic migration on overwrite upgrades.
+    #[serde(default = "default_legacy_version")]
+    pub config_version: u32,
+    /// Status bar height in logical pixels (96 DPI). Clamped to 22..=48. Default: 26.
     pub bar_height: i32,
     /// Background tint alpha (0..255) over Windows 11 Acrylic backdrop. Default: 145.
     pub bg_alpha: u8,
@@ -56,6 +65,7 @@ fn default_true() -> bool {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
+            config_version: CURRENT_CONFIG_VERSION,
             bar_height: 26,
             bg_alpha: 96,
             clash_url: String::new(),
@@ -108,10 +118,22 @@ impl AppConfig {
             if let Ok(raw) = fs::read_to_string(&path) {
                 if let Ok(mut cfg) = serde_json::from_str::<AppConfig>(&raw) {
                     cfg.loaded_clean = true;
+                    // Seamless upgrade migration from v1.0.x -> v1.1.x defaults while preserving custom settings
+                    if cfg.config_version < CURRENT_CONFIG_VERSION {
+                        if cfg.bar_height == 32 {
+                            cfg.bar_height = 26;
+                        }
+                        if cfg.bg_alpha == 145 {
+                            cfg.bg_alpha = 96;
+                        }
+                        cfg.config_version = CURRENT_CONFIG_VERSION;
+                        cfg = cfg.sanitize();
+                        let _ = cfg.save();
+                        return cfg;
+                    }
                     return cfg.sanitize();
                 }
             }
-            // Existing malformed file: keep defaults in memory and mark dirty so save() never clobbers disk (P0-02)
             let mut cfg = Self::default();
             cfg.loaded_clean = false;
             return cfg;
